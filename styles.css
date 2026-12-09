@@ -1,120 +1,238 @@
 /* ---------- Cores e medidas (mude aqui para trocar o tema) ---------- */
 :root {
-  --bg: #0f1115;
-  --card: #181b22;
-  --card-2: #20242d;
-  --line: #2a2f3a;
-  --text: #eef0f4;
-  --muted: #8b93a3;
-  --accent: #4ade80;      /* verde: série feita / botão principal */
-  --accent-ink: #062b14;
+  --bg: #0c0e12;
+  --card: #161a21;
+  --card-2: #1e232c;
+  --line: rgba(255, 255, 255, 0.07);
+  --line-2: rgba(255, 255, 255, 0.14);
+  --text: #f1f3f7;
+  --muted: #8d95a5;
+  --accent: #4ade80;      /* verde: ações principais */
+  --accent-ink: #052e16;
   --warn: #fbbf24;
   --danger: #f87171;
-  --radius: 14px;
+  --radius: 18px;
   --tap: 48px;            /* altura mínima de qualquer coisa clicável */
   --tabbar: 64px;         /* altura do menu inferior */
+  --shadow: 0 1px 0 rgba(255, 255, 255, 0.04) inset, 0 10px 30px rgba(0, 0, 0, 0.28);
+  --wc: var(--accent);    /* cor do treino (cada cartão define a sua) */
   /* Gráficos */
-  --grid: #303030;
-  --axis: #474747;
-  --ink-2: #9c9c9c;
+  --grid: #2a2f38;
+  --axis: #474d58;
+  --ink-2: #9ca3af;
 }
 
 * { box-sizing: border-box; }
-html, body { margin: 0; background: var(--bg); color: var(--text); }
+html { background: var(--bg); }
 body {
+  margin: 0; color: var(--text);
+  background: radial-gradient(900px 420px at 50% -160px, #1b2433 0%, rgba(12, 14, 18, 0) 70%), var(--bg);
+  background-repeat: no-repeat;
   font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-  font-size: 16px;
-  line-height: 1.4;
+  font-size: 16px; line-height: 1.4;
   -webkit-tap-highlight-color: transparent;
+  -webkit-font-smoothing: antialiased;
   /* espaço para o menu e o timer não cobrirem o conteúdo */
   padding-bottom: calc(var(--tabbar) + 110px + env(safe-area-inset-bottom));
+  min-height: 100vh;
 }
 button { font: inherit; color: inherit; cursor: pointer; }
+button:active { transform: scale(0.98); }
 [hidden] { display: none !important; }
 .muted { color: var(--muted); font-size: 14px; }
+.center { text-align: center; }
+h1, h2, h3 { letter-spacing: -0.02em; }
+.ico { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; flex: none; }
 
 /* ---------- Barra do topo ---------- */
 .topbar {
   position: sticky; top: 0; z-index: 5;
-  display: flex; align-items: center; gap: 8px;
-  padding: calc(env(safe-area-inset-top) + 8px) 16px 8px;
-  background: var(--bg);
+  display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px;
+  padding: calc(env(safe-area-inset-top) + 10px) 12px 10px 16px;
+  background: rgba(12, 14, 18, 0.78);
+  -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px);
   border-bottom: 1px solid var(--line);
 }
-.topbar h1 { flex: 1; margin: 0; font-size: 20px; }
+.title-wrap { flex: 1; min-width: 0; }
+.kicker { font-size: 13px; color: var(--muted); margin-bottom: 1px; }
+.kicker::first-letter { text-transform: uppercase; }
+.topbar h1 { margin: 0; font-size: 26px; font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .icon-btn {
   min-width: var(--tap); height: var(--tap);
   border: 0; background: transparent; font-size: 22px; border-radius: 50%;
+  display: inline-flex; align-items: center; justify-content: center;
 }
 .icon-btn:active { background: var(--card-2); }
+.icon-add { font-size: 30px; font-weight: 300; }
+
+/* Ponto do dia (Caminho) */
+.daily-point {
+  flex-basis: 100%; display: flex; align-items: center; gap: 10px;
+  margin: 6px 4px 2px 0; padding: 10px 14px; min-height: 44px;
+  border-radius: 14px; text-decoration: none; color: var(--text);
+  background: linear-gradient(90deg, rgba(212, 175, 95, 0.16), rgba(212, 175, 95, 0.04));
+  border: 1px solid rgba(212, 175, 95, 0.28);
+  font-size: 14px;
+}
+.daily-point .ico { width: 18px; height: 18px; color: #d4af5f; }
+.daily-point span:first-of-type { flex: 1; }
+.daily-point b { font-weight: 700; }
+.daily-point .dp-cta { color: #d4af5f; font-weight: 700; }
 
 main { padding: 16px; max-width: 640px; margin: 0 auto; }
 
 /* ---------- Botões ---------- */
 .btn {
   min-height: var(--tap); padding: 0 18px;
-  border-radius: var(--radius); border: 1px solid var(--line);
-  background: var(--card-2); font-weight: 600;
+  border-radius: 14px; border: 1px solid var(--line-2);
+  background: var(--card-2); font-weight: 650; transition: transform .08s;
 }
-.btn-primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+.btn-primary {
+  background: linear-gradient(180deg, #5eea92, var(--accent)); color: var(--accent-ink);
+  border-color: transparent; box-shadow: 0 6px 18px rgba(74, 222, 128, 0.25);
+}
 .btn-ghost { background: transparent; }
 .btn-block { width: 100%; }
-.btn:disabled { opacity: .45; }
+.btn:disabled { opacity: .45; box-shadow: none; }
+.btn-danger { color: var(--danger); }
+.btn-huge { min-height: 110px; font-size: 22px; flex: 1.4; border-radius: 20px; }
 .chip {
-  min-height: 40px; padding: 0 12px; border-radius: 999px;
-  border: 1px solid var(--line); background: var(--card-2); font-weight: 600;
+  min-height: 40px; padding: 0 14px; border-radius: 999px;
+  border: 1px solid var(--line-2); background: var(--card-2); font-weight: 600;
 }
 .chip-ghost { background: transparent; }
+.chip.active { border-color: var(--text); background: var(--card); }
 
-/* ---------- Tela inicial ---------- */
-.workout-card {
-  display: block; width: 100%; text-align: left;
-  padding: 18px; margin-bottom: 12px;
+/* ---------- Início: cartão de destaque ---------- */
+.hero {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 6px;
+  width: 100%; text-align: left; padding: 20px; margin-bottom: 14px;
+  border: 0; border-radius: 24px; color: #fff;
+  background:
+    radial-gradient(120% 140% at 100% 0%, color-mix(in srgb, var(--wc) 55%, transparent) 0%, transparent 60%),
+    linear-gradient(145deg, color-mix(in srgb, var(--wc) 78%, #000) 0%, color-mix(in srgb, var(--wc) 30%, #0c0e12) 100%);
+  box-shadow: 0 14px 36px color-mix(in srgb, var(--wc) 30%, transparent);
+}
+.hero-top { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; opacity: .9; }
+.hero-icon { display: inline-flex; padding: 7px; border-radius: 12px; background: rgba(255, 255, 255, 0.18); }
+.hero-icon .ico { width: 20px; height: 20px; }
+.hero-name { font-size: 32px; font-weight: 800; letter-spacing: -0.02em; line-height: 1.1; margin-top: 6px; }
+.hero-sub { font-size: 15px; opacity: .85; }
+.hero-cta {
+  margin-top: 12px; padding: 12px 20px; border-radius: 999px;
+  background: #fff; color: #0c0e12; font-weight: 800; font-size: 16px;
+}
+
+/* ---------- Início: semana ---------- */
+.week {
   background: var(--card); border: 1px solid var(--line); border-radius: var(--radius);
+  padding: 14px 14px 12px; margin-bottom: 18px; box-shadow: var(--shadow);
 }
-.workout-card.suggested { border-color: var(--accent); }
-.workout-card h2 { margin: 0 0 4px; font-size: 22px; }
-.badge {
-  display: inline-block; font-size: 12px; font-weight: 700; padding: 2px 8px;
-  border-radius: 999px; background: var(--accent); color: var(--accent-ink); margin-left: 6px;
-  vertical-align: middle;
+.week-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 10px; font-size: 14px; color: var(--muted); }
+.week-head b { color: var(--text); font-size: 15px; }
+.week-days { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; text-align: center; }
+.wd-name { display: block; font-size: 11px; color: var(--muted); margin-bottom: 6px; font-weight: 600; }
+.wd-num {
+  width: 34px; height: 34px; margin: 0 auto; border-radius: 50%;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 13px; font-weight: 700; color: var(--muted);
+  background: var(--card-2);
 }
-.section-title { margin: 24px 0 8px; font-size: 14px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+.wd.has .wd-num { color: #fff; }
+.wd.today .wd-num { box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--text); }
+.wd.future .wd-num { opacity: .45; }
 
-/* ---------- Treino do dia ---------- */
+/* ---------- Início: grade de treinos ---------- */
+.section-title { margin: 6px 2px 10px; font-size: 13px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); font-weight: 700; }
+.tile-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }
+.tile {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 4px;
+  text-align: left; padding: 14px; min-height: 112px;
+  background: var(--card); border: 1px solid var(--line); border-radius: var(--radius);
+  box-shadow: var(--shadow); position: relative; overflow: hidden;
+}
+.tile::before { content: ""; position: absolute; inset: 0 0 auto 0; height: 3px; background: var(--wc); }
+.tile-icon {
+  display: inline-flex; padding: 8px; border-radius: 12px; margin-bottom: 6px;
+  color: var(--wc); background: color-mix(in srgb, var(--wc) 16%, transparent);
+}
+.tile-name { font-size: 17px; font-weight: 750; }
+.tile-sub { font-size: 13px; color: var(--muted); line-height: 1.3; }
+.tile .badge { position: absolute; top: 12px; right: 12px; }
+.badge {
+  display: inline-block; font-size: 11px; font-weight: 800; padding: 3px 8px; letter-spacing: .03em;
+  border-radius: 999px; background: var(--accent); color: var(--accent-ink);
+}
+.type-tag { font-size: 12px; font-weight: 600; color: var(--muted); border: 1px solid var(--line-2); border-radius: 999px; padding: 1px 8px; }
+.swatch-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; flex: none; }
+.sync-note { margin-top: 18px; display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+
+/* ---------- Treino em andamento ---------- */
+.session-head {
+  display: flex; align-items: center; gap: 12px; margin-bottom: 14px;
+  background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 12px 14px;
+}
+.session-head .ico { color: var(--wc); }
+.progress { flex: 1; height: 8px; background: var(--card-2); border-radius: 999px; overflow: hidden; }
+.progress > div { height: 100%; background: var(--wc); border-radius: 999px; transition: width .3s; }
+.session-head span { font-size: 14px; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+
 .exercise {
   background: var(--card); border: 1px solid var(--line); border-radius: var(--radius);
-  padding: 14px; margin-bottom: 12px;
+  padding: 14px 14px 14px 18px; margin-bottom: 12px; box-shadow: var(--shadow);
+  position: relative; overflow: hidden;
 }
-.exercise.complete { border-color: #2f6b45; }
+.exercise::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 4px; background: color-mix(in srgb, var(--wc) 40%, transparent); }
+.exercise.complete::before { background: var(--wc); }
 .exercise-head { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
 .exercise h3 { margin: 0; font-size: 18px; }
-.exercise .last { margin: 4px 0 10px; }
+.exercise .count-tag { font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.exercise.complete .count-tag { color: var(--wc); font-weight: 700; }
+.exercise .last { margin: 4px 0 12px; }
 .sets { display: grid; grid-template-columns: repeat(auto-fill, minmax(64px, 1fr)); gap: 8px; }
 .set {
-  height: 64px; border-radius: 12px; border: 1px dashed var(--line);
+  height: 66px; border-radius: 14px; border: 1px dashed var(--line-2);
   background: var(--card-2); display: flex; flex-direction: column;
-  align-items: center; justify-content: center;
+  align-items: center; justify-content: center; transition: background .2s, border-color .2s;
 }
-.set .reps { font-size: 22px; font-weight: 700; line-height: 1; }
-.set .kg { font-size: 12px; color: var(--muted); margin-top: 3px; }
-.set.todo .reps { color: var(--muted); opacity: .6; }
-.set.done { border: 1px solid var(--accent); background: #12301f; }
+.set .reps { font-size: 22px; font-weight: 800; line-height: 1; }
+.set .kg { font-size: 12px; color: var(--muted); margin-top: 4px; }
+.set.todo .reps { color: var(--muted); opacity: .55; }
+.set.done { border: 1px solid var(--wc); background: color-mix(in srgb, var(--wc) 22%, var(--card-2)); animation: pop .25s ease-out; }
+.set.done .kg { color: color-mix(in srgb, var(--wc) 40%, #fff); }
 .set.next { border: 2px solid var(--warn); }
-
+@keyframes pop { 50% { transform: scale(1.06); } }
 .finish-row { margin-top: 20px; }
 
-/* ---------- Editor de treino ---------- */
-textarea {
-  width: 100%; min-height: 220px; padding: 12px; border-radius: var(--radius);
-  background: var(--card); color: var(--text); border: 1px solid var(--line);
-  font: 15px/1.6 ui-monospace, Consolas, monospace;
+/* ---------- Relógios grandes (contra o tempo e corrida) ---------- */
+.big-clock {
+  font-size: 76px; font-weight: 800; text-align: center; font-variant-numeric: tabular-nums;
+  margin: 10px 0 4px; line-height: 1; letter-spacing: -0.03em;
 }
+.big-clock.ending { color: var(--warn); }
+.big-clock.over { color: var(--danger); }
+.big-clock.paused { opacity: .55; }
+.amrap-round, .row2 { display: flex; gap: 10px; align-items: stretch; margin: 16px 0; }
+.amrap-round .count {
+  flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  background: var(--card); border: 1px solid var(--line); border-radius: 20px; padding: 10px;
+}
+.amrap-round .count b { font-size: 56px; line-height: 1; }
+.row2 .btn-huge { min-height: 90px; flex: 1; }
+.exercise-list { margin: 0; padding: 0; list-style: none; }
+.exercise-list li { display: flex; gap: 10px; padding: 9px 0; border-bottom: 1px solid var(--line); font-size: 17px; }
+.exercise-list li:last-child { border-bottom: 0; }
+.exercise-list li b { min-width: 32px; text-align: right; color: var(--wc); }
+.pace-preview {
+  margin: 12px 0 0; padding: 12px 14px; border-radius: 14px; background: var(--card);
+  border: 1px solid var(--line); display: flex; justify-content: space-between; font-size: 15px;
+}
+.pace-preview b { font-size: 18px; font-variant-numeric: tabular-nums; }
 
-/* ---------- Configurações ---------- */
+/* ---------- Painéis e listas ---------- */
 .panel {
   background: var(--card); border: 1px solid var(--line); border-radius: var(--radius);
-  padding: 16px; margin-bottom: 12px;
+  padding: 16px; margin-bottom: 14px; box-shadow: var(--shadow);
 }
 .panel h2 { margin: 0 0 6px; font-size: 18px; }
 .panel .btn { margin: 8px 8px 0 0; }
@@ -122,165 +240,154 @@ textarea {
 .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--muted); }
 .dot.on { background: var(--accent); }
 
-/* ---------- Timer ---------- */
+.list-row {
+  display: flex; align-items: center; gap: 12px; width: 100%; text-align: left;
+  padding: 14px 16px; margin-bottom: 10px; min-height: 68px;
+  background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow);
+}
+.list-row .tile-icon { margin: 0; }
+.list-row .grow { flex: 1; min-width: 0; }
+.list-row strong { display: block; font-size: 17px; }
+.list-row .muted { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.list-row .chev { color: var(--muted); font-size: 22px; }
+.add-row { justify-content: center; border-style: dashed; border-color: var(--line-2); color: var(--muted); font-weight: 650; box-shadow: none; background: transparent; }
+
+/* ---------- Formulários ---------- */
+.form-label { display: block; margin: 18px 0 8px; color: var(--muted); font-size: 14px; }
+.text-input {
+  width: 100%; height: var(--tap); padding: 0 14px; font-size: 17px;
+  border-radius: 14px; border: 1px solid var(--line-2); background: var(--card); color: var(--text);
+}
+.text-input.short { width: 110px; text-align: center; }
+textarea {
+  width: 100%; min-height: 200px; padding: 12px; border-radius: 14px;
+  background: var(--card); color: var(--text); border: 1px solid var(--line-2);
+  font: 15px/1.6 ui-monospace, Consolas, monospace;
+}
+.segmented { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; }
+.segmented label, .day-chips label {
+  display: flex; align-items: center; justify-content: center; gap: 6px; text-align: center;
+  min-height: 46px; padding: 4px 6px; border-radius: 14px; border: 1px solid var(--line-2);
+  background: var(--card); font-size: 14px; font-weight: 650; cursor: pointer;
+}
+.segmented .ico { width: 18px; height: 18px; }
+.segmented input, .day-chips input, .swatches input { position: absolute; opacity: 0; pointer-events: none; }
+.segmented label:has(input:checked), .day-chips label:has(input:checked) { border-color: var(--accent); background: rgba(74, 222, 128, 0.12); color: var(--accent); }
+.day-chips { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; }
+.day-chips label { min-height: 40px; font-size: 13px; padding: 0; }
+.swatches { display: flex; flex-wrap: wrap; gap: 10px; }
+.swatches label { width: 40px; height: 40px; border-radius: 50%; cursor: pointer; border: 3px solid transparent; box-shadow: 0 0 0 1px var(--line-2); }
+.swatches label:has(input:checked) { border-color: var(--bg); box-shadow: 0 0 0 3px var(--text); }
+.form-actions { display: flex; gap: 8px; margin-top: 24px; }
+.form-actions .btn-primary { flex: 1; }
+.hint { margin: 8px 0 0; }
+
+/* ---------- Painel de anotar série ---------- */
+.field { display: block; margin: 14px 0; }
+.field > span { display: block; margin-bottom: 6px; color: var(--muted); font-size: 14px; }
+.stepper { display: grid; grid-template-columns: 64px 1fr 64px; gap: 8px; }
+.stepper button {
+  height: 64px; border-radius: 14px; border: 1px solid var(--line-2);
+  background: var(--card-2); font-size: 28px; font-weight: 700;
+}
+.stepper input {
+  height: 64px; width: 100%; text-align: center; font-size: 32px; font-weight: 800;
+  border-radius: 14px; border: 1px solid var(--line-2); background: var(--bg); color: var(--text);
+}
+.sheet-backdrop {
+  position: fixed; inset: 0; z-index: 20; background: rgba(0, 0, 0, .6);
+  -webkit-backdrop-filter: blur(2px); backdrop-filter: blur(2px);
+  display: flex; align-items: flex-end; justify-content: center;
+}
+.sheet {
+  width: 100%; max-width: 640px; background: var(--card);
+  border-radius: 24px 24px 0 0; padding: 10px 16px calc(env(safe-area-inset-bottom) + 16px);
+  border-top: 1px solid var(--line-2);
+  animation: up .2s ease-out;
+}
+.sheet::before { content: ""; display: block; width: 40px; height: 4px; border-radius: 4px; background: var(--line-2); margin: 0 auto 10px; }
+@keyframes up { from { transform: translateY(40px); opacity: 0; } }
+.sheet-head { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 8px; }
+.sheet-ex { font-size: 21px; font-weight: 800; }
+.sheet-actions { display: flex; gap: 8px; margin-top: 18px; }
+.sheet-actions .btn-primary { flex: 1; }
+
+/* ---------- Timer de descanso ---------- */
 .timer {
   position: fixed; left: 0; right: 0; z-index: 10;
   bottom: calc(var(--tabbar) + env(safe-area-inset-bottom)); /* logo acima do menu */
-  background: var(--card); border-top: 1px solid var(--line);
+  background: rgba(22, 26, 33, 0.92); border-top: 1px solid var(--line-2);
+  -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px);
   padding: 0 16px 10px;
 }
 .timer-bar { height: 4px; background: var(--line); margin: 0 -16px 10px; }
 #timerFill { height: 100%; width: 100%; background: var(--accent); transition: width .2s linear; }
 .timer-row { display: flex; align-items: center; justify-content: center; gap: 10px; max-width: 640px; margin: 0 auto; }
-.timer-text { font-size: 44px; font-weight: 800; font-variant-numeric: tabular-nums; min-width: 120px; text-align: center; }
+.timer-text { font-size: 44px; font-weight: 800; font-variant-numeric: tabular-nums; min-width: 120px; text-align: center; letter-spacing: -0.02em; }
 .timer.ending .timer-text { color: var(--warn); }
 .timer.ending #timerFill { background: var(--warn); }
 .timer.over .timer-text { color: var(--danger); }
 
-/* ---------- Painel de anotar série ---------- */
-.sheet-backdrop {
-  position: fixed; inset: 0; z-index: 20; background: rgba(0,0,0,.55);
-  display: flex; align-items: flex-end; justify-content: center;
-}
-.sheet {
-  width: 100%; max-width: 640px; background: var(--card);
-  border-radius: 20px 20px 0 0; padding: 16px 16px calc(env(safe-area-inset-bottom) + 16px);
-  animation: up .18s ease-out;
-}
-@keyframes up { from { transform: translateY(40px); opacity: 0; } }
-.sheet-head { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 8px; }
-.sheet-ex { font-size: 20px; font-weight: 700; }
-.field { display: block; margin: 14px 0; }
-.field > span { display: block; margin-bottom: 6px; color: var(--muted); font-size: 14px; }
-.stepper { display: grid; grid-template-columns: 64px 1fr 64px; gap: 8px; }
-.stepper button {
-  height: 64px; border-radius: 12px; border: 1px solid var(--line);
-  background: var(--card-2); font-size: 28px; font-weight: 700;
-}
-.stepper input {
-  height: 64px; width: 100%; text-align: center; font-size: 32px; font-weight: 800;
-  border-radius: 12px; border: 1px solid var(--line); background: var(--bg); color: var(--text);
-}
-.sheet-actions { display: flex; gap: 8px; margin-top: 18px; }
-.sheet-actions .btn-primary { flex: 1; }
-
 /* ---------- Menu inferior ---------- */
 .tabbar {
   position: fixed; left: 0; right: 0; bottom: 0; z-index: 11;
-  display: flex; background: var(--bg); border-top: 1px solid var(--line);
-  padding-bottom: env(safe-area-inset-bottom);
+  display: flex; padding: 0 8px env(safe-area-inset-bottom);
+  background: rgba(12, 14, 18, 0.85);
+  -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px);
+  border-top: 1px solid var(--line);
 }
 .tabbar a {
   flex: 1; height: var(--tabbar); display: flex; flex-direction: column;
   align-items: center; justify-content: center; gap: 3px;
-  color: var(--muted); text-decoration: none; font-size: 12px; font-weight: 600;
+  color: var(--muted); text-decoration: none; font-size: 11.5px; font-weight: 650;
 }
-.tabbar svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.tabbar svg {
+  width: 44px; height: 28px; padding: 3px 10px; border-radius: 999px;
+  fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round;
+  transition: background .2s;
+}
 .tabbar a.active { color: var(--text); }
-.tabbar a.active svg { stroke: var(--accent); }
-.icon-add { font-size: 30px; font-weight: 300; }
-
-/* ---------- Cor do treino ---------- */
-.swatch-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; flex: none; }
-.workout-card h2 { display: flex; align-items: center; gap: 8px; }
-.workout-card .swatch-dot { width: 12px; height: 12px; }
-.type-tag { font-size: 12px; font-weight: 600; color: var(--muted); border: 1px solid var(--line); border-radius: 999px; padding: 1px 8px; }
-
-/* ---------- Lista de treinos (aba Editar) ---------- */
-.list-row {
-  display: flex; align-items: center; gap: 12px; width: 100%; text-align: left;
-  padding: 14px 16px; margin-bottom: 8px; min-height: 64px;
-  background: var(--card); border: 1px solid var(--line); border-radius: var(--radius);
-}
-.list-row .grow { flex: 1; min-width: 0; }
-.list-row strong { display: block; font-size: 17px; }
-.list-row .muted { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.list-row .chev { color: var(--muted); font-size: 22px; }
-.add-row { justify-content: center; border-style: dashed; color: var(--muted); font-weight: 600; }
-
-/* ---------- Formulário de treino ---------- */
-.form-label { display: block; margin: 18px 0 8px; color: var(--muted); font-size: 14px; }
-.text-input {
-  width: 100%; height: var(--tap); padding: 0 14px; font-size: 17px;
-  border-radius: 12px; border: 1px solid var(--line); background: var(--card); color: var(--text);
-}
-.text-input.short { width: 110px; text-align: center; }
-.segmented { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
-.segmented label, .day-chips label {
-  display: flex; align-items: center; justify-content: center; text-align: center;
-  min-height: 44px; padding: 4px 6px; border-radius: 12px; border: 1px solid var(--line);
-  background: var(--card); font-size: 14px; font-weight: 600; cursor: pointer;
-}
-.segmented input, .day-chips input, .swatches input { position: absolute; opacity: 0; pointer-events: none; }
-.segmented input:checked + span, .day-chips input:checked + span { color: var(--accent); }
-.segmented label:has(input:checked), .day-chips label:has(input:checked) { border-color: var(--accent); background: #12301f; }
-.day-chips { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; }
-.day-chips label { min-height: 40px; font-size: 13px; padding: 0; }
-.swatches { display: flex; flex-wrap: wrap; gap: 10px; }
-.swatches label { width: 40px; height: 40px; border-radius: 50%; cursor: pointer; border: 3px solid transparent; }
-.swatches label:has(input:checked) { border-color: var(--text); }
-.form-actions { display: flex; gap: 8px; margin-top: 24px; }
-.form-actions .btn-primary { flex: 1; }
-.btn-danger { color: var(--danger); }
-.hint { margin: 6px 0 0; }
-
-/* ---------- Contra o tempo (Cindy) ---------- */
-.amrap-clock {
-  font-size: 72px; font-weight: 800; text-align: center; font-variant-numeric: tabular-nums;
-  margin: 8px 0 4px; line-height: 1;
-}
-.amrap-clock.ending { color: var(--warn); }
-.amrap-clock.over { color: var(--danger); }
-.amrap-round { display: flex; gap: 8px; align-items: stretch; margin: 16px 0; }
-.amrap-round .count {
-  flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center;
-  background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 10px;
-}
-.amrap-round .count b { font-size: 56px; line-height: 1; }
-.btn-huge { min-height: 120px; font-size: 22px; flex: 1.4; }
-.exercise-list { margin: 0; padding: 0; list-style: none; }
-.exercise-list li { display: flex; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--line); font-size: 17px; }
-.exercise-list li b { min-width: 32px; text-align: right; }
+.tabbar a.active svg { stroke: var(--accent); background: rgba(74, 222, 128, 0.14); }
 
 /* ---------- Histórico: calendário ---------- */
-.month-nav { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
-.month-nav h2 { margin: 0; font-size: 18px; text-transform: capitalize; }
+.month-nav { display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px; }
+.month-nav h2 { margin: 0; font-size: 19px; text-transform: capitalize; }
 .calendar { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; }
-.calendar .dow { text-align: center; font-size: 12px; color: var(--muted); padding: 4px 0; }
+.calendar .dow { text-align: center; font-size: 12px; color: var(--muted); padding: 4px 0; font-weight: 600; }
 .day {
-  aspect-ratio: 1; border-radius: 10px; border: 1px solid transparent; background: transparent;
+  aspect-ratio: 1; border-radius: 12px; border: 1px solid transparent; background: transparent;
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
   font-size: 14px; color: var(--muted); padding: 0;
 }
-.day.has { color: var(--text); background: var(--card); border-color: var(--line); }
+.day.has { color: var(--text); background: var(--card-2); border-color: var(--line); font-weight: 650; }
 .day.today { border-color: var(--text); }
 .day.selected { outline: 2px solid var(--accent); outline-offset: 1px; }
 .day .dots { display: flex; gap: 3px; height: 9px; }
-.day .dots i { width: 9px; height: 9px; border-radius: 50%; box-shadow: 0 0 0 2px var(--card); }
-.legend { display: flex; flex-wrap: wrap; gap: 6px 14px; margin: 12px 0 0; font-size: 13px; color: var(--ink-2); }
+.day .dots i { width: 9px; height: 9px; border-radius: 50%; box-shadow: 0 0 0 2px var(--card-2); }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 14px; margin: 14px 0 0; font-size: 13px; color: var(--ink-2); }
 .legend span { display: inline-flex; align-items: center; gap: 6px; }
 .day-detail { margin-top: 12px; }
-.day-detail .item { display: flex; gap: 10px; align-items: baseline; padding: 8px 0; border-top: 1px solid var(--line); }
+.day-detail .item { display: flex; gap: 10px; align-items: baseline; padding: 10px 0; border-top: 1px solid var(--line); }
 .day-detail .swatch-dot { position: relative; top: 1px; }
 
 /* ---------- Histórico: gráfico ---------- */
 .chip-row { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
 .chip-row .chip { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
-.chip.active { border-color: var(--text); background: var(--card); }
 .select {
-  width: 100%; height: 44px; padding: 0 12px; font-size: 15px; margin-bottom: 10px;
-  border-radius: 12px; border: 1px solid var(--line); background: var(--card); color: var(--text);
+  width: 100%; height: 46px; padding: 0 12px; font-size: 15px; margin-bottom: 12px;
+  border-radius: 14px; border: 1px solid var(--line-2); background: var(--card-2); color: var(--text);
 }
 .chart-wrap { position: relative; }
 .chart-wrap svg { display: block; width: 100%; touch-action: pan-y; }
 .chart-wrap text { fill: var(--ink-2); font-size: 11px; font-variant-numeric: tabular-nums; }
 .chart-tip {
   position: absolute; top: 0; pointer-events: none; z-index: 2;
-  background: var(--card-2); border: 1px solid var(--line); border-radius: 10px;
+  background: var(--card-2); border: 1px solid var(--line-2); border-radius: 12px;
   padding: 6px 10px; font-size: 13px; white-space: nowrap; transform: translateX(-50%);
+  box-shadow: 0 8px 20px rgba(0, 0, 0, .35);
 }
 .chart-tip b { display: block; font-size: 15px; }
-.chart-title { margin: 0 0 2px; font-size: 16px; }
+.chart-title { margin: 0 0 2px; font-size: 16px; font-weight: 700; }
 .chart-sub { margin: 0 0 10px; }
 details.data-table { margin-top: 10px; font-size: 14px; }
 details.data-table summary { cursor: pointer; color: var(--muted); min-height: 36px; display: flex; align-items: center; }
@@ -292,6 +399,7 @@ details.data-table th { color: var(--muted); font-weight: 600; }
 /* ---------- Aviso flutuante ---------- */
 .toast {
   position: fixed; left: 50%; bottom: calc(var(--tabbar) + 100px); transform: translateX(-50%); z-index: 30;
-  background: var(--text); color: var(--bg); padding: 10px 16px; border-radius: 999px;
-  font-weight: 600; font-size: 14px; max-width: calc(100% - 32px); text-align: center;
+  background: var(--text); color: var(--bg); padding: 11px 18px; border-radius: 999px;
+  font-weight: 650; font-size: 14px; max-width: calc(100% - 32px); text-align: center;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, .4);
 }

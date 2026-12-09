@@ -19,6 +19,26 @@ const fmtNum = (n) => (Math.round(n * 10) / 10).toLocaleString('pt-BR');
 const fmtKg = (w) => (w === null || w === undefined || w === '' ? '' : `${fmtNum(w)} kg`);
 const fmtClock = (s) => `${Math.floor(s / 60)}:${pad(s % 60)}`;
 const hasWeight = (w) => w !== null && w !== undefined && w !== '';
+// Tempo de corrida: 1:05:30 ou 25:30
+function fmtDuration(totalSec) {
+  const t = Math.max(0, Math.round(totalSec));
+  const h = Math.floor(t / 3600);
+  const m = Math.floor((t % 3600) / 60);
+  return h ? `${h}:${pad(m)}:${pad(t % 60)}` : `${m}:${pad(t % 60)}`;
+}
+// Ritmo: segundos por km → "5:32"
+const fmtPace = (secPerKm) => { const t = Math.round(secPerKm); return `${Math.floor(t / 60)}:${pad(t % 60)}`; };
+const fmtKm = (km) => (Math.round(km * 100) / 100).toLocaleString('pt-BR');
+// Aceita "25:30", "1:05:00" ou só "30" (minutos)
+function parseDuration(text) {
+  const parts = String(text).trim().split(':').map((p) => Number(p));
+  if (!parts.length || parts.some((p) => !Number.isFinite(p) || p < 0)) return null;
+  if (parts.length === 1) return parts[0] * 60;
+  if (parts.length === 2) return parts[0] * 60 + parts[1];
+  if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
+  return null;
+}
+const parseNum = (v) => { const n = parseFloat(String(v).replace(',', '.')); return Number.isFinite(n) ? n : null; };
 
 // localStorage pode falhar (aba anônima, armazenamento cheio), então sempre com try/catch
 const store = {
@@ -45,7 +65,15 @@ function toast(msg) {
 // Paleta validada para daltonismo no fundo escuro. A ordem importa: cores vizinhas são bem diferentes.
 const PALETTE = ['#338ced', '#e76624', '#00a888', '#d28e05', '#e24d8b', '#0aac23', '#9887ef', '#eb6263'];
 const UNKNOWN_COLOR = '#6b7280';
-const TYPES = { musculacao: 'Musculação', presenca: 'Presença', amrap: 'Contra o tempo' };
+const TYPES = { musculacao: 'Musculação', presenca: 'Presença', amrap: 'Contra o tempo', corrida: 'Corrida' };
+// Ícones desenhados em SVG (traços simples, herdam a cor do texto)
+const ICONS = {
+  musculacao: '<path d="M6 7v10M3 9v6M18 7v10M21 9v6M6 12h12"/>',
+  presenca: '<circle cx="12" cy="12" r="9"/><path d="M8 12.5l2.8 2.8L16 9.5"/>',
+  amrap: '<circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2.5M9.5 2.5h5"/>',
+  corrida: '<circle cx="6" cy="19" r="2"/><circle cx="18" cy="5" r="2"/><path d="M8 19h7.5a3.5 3.5 0 0 0 0-7h-7a3.5 3.5 0 0 1 0-7H16"/>',
+};
+const icon = (type) => `<svg class="ico" viewBox="0 0 24 24" aria-hidden="true">${ICONS[type] || ICONS.musculacao}</svg>`;
 const DAY_SHORT = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
 const MONTHS = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
 
@@ -65,6 +93,7 @@ const DEFAULT_WORKOUTS = [
     { name: 'Agachamentos', sets: 1, reps: 10 },
     { name: 'Barras', sets: 1, reps: 5 },
   ] },
+  { name: 'Corrida', type: 'corrida', color: PALETTE[5], exercises: [] },
 ];
 
 // Garante que todo treino tenha todos os campos, mesmo vindo de uma versão antiga ou da planilha
@@ -93,17 +122,23 @@ const state = {
 };
 const save = (key) => store.set(key, state[key]);
 
-// Migração da versão 1: adiciona Jiu-Jitsu e Cindy e marca para enviar à planilha
-if (store.get('schema', 1) < 2) {
-  for (const def of DEFAULT_WORKOUTS) {
-    if (!state.workouts.some((w) => w.name.toLowerCase() === def.name.toLowerCase())) {
-      state.workouts.push(normalizeWorkout(def, state.workouts.length));
-    }
-  }
+/*
+  Migrações: cada versão nova adiciona o que faltar, uma vez só.
+  v2 trouxe Jiu-Jitsu e Cindy; v3 trouxe a Corrida.
+*/
+const SCHEMA = 3;
+const schema = store.get('schema', 1);
+if (schema < SCHEMA) {
+  const addMissing = (names) => names.forEach((n) => {
+    const def = DEFAULT_WORKOUTS.find((d) => d.name === n);
+    if (!state.workouts.some((w) => w.name.toLowerCase() === n.toLowerCase())) state.workouts.push(normalizeWorkout(def, state.workouts.length));
+  });
+  if (schema < 2) addMissing(['Jiu-Jitsu', 'Cindy']);
+  if (schema < 3) addMissing(['Corrida']);
   if (state.session && !state.session.type) state.session.type = 'musculacao';
   state.workoutsDirty = true;
   save('workouts'); save('workoutsDirty'); save('session');
-  store.set('schema', 2);
+  store.set('schema', SCHEMA);
 }
 
 const restSeconds = () => store.get('restSeconds', CFG.REST_SECONDS || 60);
@@ -115,6 +150,7 @@ function fmtDays(days) {
   return names.length > 1 ? `${names.slice(0, -1).join(', ')} e ${names[names.length - 1]}` : (names[0] || '');
 }
 function workoutSummary(w) {
+  if (w.type === 'corrida') return 'Cronômetro, distância e ritmo';
   if (w.type === 'presenca') return `${w.minutes} min`;
   if (w.type === 'amrap') return `${w.minutes} min · ${w.exercises.map((e) => `${e.reps} ${e.name}`).join(' · ')}`;
   return w.exercises.length ? w.exercises.map((e) => e.name).join(' · ') : 'Nenhum exercício ainda';
@@ -132,6 +168,7 @@ function getSessions() {
   return [...map.values()].sort((a, b) => (a.date + a.id).localeCompare(b.date + b.id));
 }
 function sessionKind(s) {
+  if (s.rows[0].exercise === 'Corrida') return 'corrida';
   if (s.rows.some((r) => r.exercise === 'Rodadas')) return 'amrap';
   if (s.rows.length === 1 && s.rows[0].exercise === 'Treino' && (s.rows[0].reps === null || s.rows[0].reps === undefined)) return 'presenca';
   return 'musculacao';
@@ -142,8 +179,19 @@ function amrapResult(s) {
   return { rounds: r ? r.reps : 0, extra: e ? e.reps : 0 };
 }
 const sessionVolume = (s) => s.rows.reduce((a, r) => a + (r.reps || 0) * (Number(r.weight) || 0), 0);
+// Dados de uma corrida salva: distância, tempo e ritmo
+function runResult(s) {
+  const r = s.rows[0];
+  const sec = Math.round((Number(r.minutes) || 0) * 60);
+  const km = Number(r.distance) || 0;
+  return { km, sec, pace: km > 0 && sec > 0 ? sec / km : null, note: r.note };
+}
+function fmtRun({ km, sec, pace }) {
+  return [km ? `${fmtKm(km)} km` : null, sec ? fmtDuration(sec) : null, pace ? `${fmtPace(pace)} /km` : null].filter(Boolean).join(' · ');
+}
 function sessionSummary(s) {
   const kind = sessionKind(s);
+  if (kind === 'corrida') { const r = runResult(s); return `${fmtRun(r)}${r.note ? ` · ${r.note}` : ''}`; }
   if (kind === 'amrap') { const { rounds, extra } = amrapResult(s); return fmtAmrap(rounds, extra); }
   if (kind === 'presenca') { const r = s.rows[0]; return `${r.minutes || '?'} min${r.note ? ` · ${r.note}` : ''}`; }
   const vol = sessionVolume(s);
@@ -195,9 +243,10 @@ function nextSet(s) {
 
 function startSession(w) {
   const base = { id: Date.now().toString(36), date: today(), workout: w.name, type: w.type, exercises: w.exercises.map((e) => ({ ...e })) };
-  state.session = w.type === 'amrap'
-    ? { ...base, capMin: w.minutes || 20, startedAt: null, rounds: 0, extra: 0 }
-    : { ...base, sets: w.exercises.map((e) => Array(e.sets).fill(null)) };
+  if (w.type === 'amrap') state.session = { ...base, capMin: w.minutes || 20, startedAt: null, rounds: 0, extra: 0 };
+  // Corrida: accMs = tempo acumulado; runStart = quando o trecho atual começou (null = pausado)
+  else if (w.type === 'corrida') state.session = { ...base, accMs: 0, runStart: null, form: false };
+  else state.session = { ...base, sets: w.exercises.map((e) => Array(e.sets).fill(null)) };
   save('session');
 }
 
@@ -206,7 +255,7 @@ function rebuildSession(w) {
   const s = state.session;
   if (!s || s.workout !== w.name) return;
   if (s.type !== w.type) { state.session = null; save('session'); return; }
-  if (s.type === 'amrap') { s.exercises = w.exercises.map((e) => ({ ...e })); save('session'); return; }
+  if (s.type === 'amrap' || s.type === 'corrida') { s.exercises = w.exercises.map((e) => ({ ...e })); save('session'); return; }
   const old = {};
   s.exercises.forEach((e, i) => { old[e.name] = s.sets[i]; });
   s.exercises = w.exercises.map((e) => ({ ...e }));
@@ -218,7 +267,7 @@ function rebuildSession(w) {
 }
 
 function addHistory(entries) {
-  state.history.push(...entries.map((e) => ({ minutes: null, note: '', weight: null, synced: false, ...e })));
+  state.history.push(...entries.map((e) => ({ minutes: null, note: '', weight: null, distance: null, synced: false, ...e })));
   state.history.sort((a, b) => (a.date + a.id).localeCompare(b.date + b.id));
   save('history');
 }
@@ -251,6 +300,21 @@ function finishAmrap() {
   if (s.extra > 0) entries.push({ ...base, id: `${s.id}-0-1`, exercise: 'Reps extras', reps: s.extra });
   addHistory(entries);
   endSession(`${s.workout}: ${fmtAmrap(s.rounds, s.extra)} 🔥`);
+}
+
+function finishRun() {
+  const s = state.session;
+  const km = parseNum($('#rDist').value);
+  const sec = parseDuration($('#rTime').value);
+  if (!km || km <= 0) { toast('Informe a distância em km'); return; }
+  if (!sec) { toast('Informe o tempo, ex.: 25:30'); return; }
+  const d = $('#rDate').value;
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(d) && d <= today() ? d : today();
+  addHistory([{
+    id: `${s.id}-0-0`, sessionId: s.id, date, workout: s.workout, exercise: 'Corrida', set: 1,
+    reps: null, minutes: Math.round((sec / 60) * 100) / 100, distance: Math.round(km * 100) / 100, note: $('#rNote').value.trim(),
+  }]);
+  endSession(`Corrida: ${fmtKm(km)} km em ${fmtDuration(sec)} 🏃`);
 }
 
 function markWorkoutsChanged() {
@@ -446,7 +510,35 @@ function updateAmrapClock() {
     if (amrapBuzz !== 0) { amrapBuzz = 0; navigator.vibrate?.([400, 100, 400]); }
   }
 }
-setInterval(updateAmrapClock, 250);
+/* ---------- Cronômetro da corrida (conta para cima, com pausa) ---------- */
+const runElapsed = (s) => s.accMs + (s.runStart ? Date.now() - s.runStart : 0);
+
+function runToggle() {
+  const s = state.session;
+  if (s.runStart) { s.accMs += Date.now() - s.runStart; s.runStart = null; } // pausa
+  else s.runStart = Date.now();                                              // começa ou continua
+  save('session');
+  navigator.vibrate?.(60);
+  render();
+}
+
+function runStop() {
+  const s = state.session;
+  if (s.runStart) { s.accMs += Date.now() - s.runStart; s.runStart = null; }
+  s.form = true;
+  save('session');
+  render();
+}
+
+function updateRunClock() {
+  const el = $('#runClock');
+  const s = state.session;
+  if (!el || !s || s.type !== 'corrida') return;
+  el.textContent = fmtDuration(runElapsed(s) / 1000);
+}
+
+// Um único "relógio" atualiza a tela dos cronômetros 4 vezes por segundo
+setInterval(() => { updateAmrapClock(); updateRunClock(); }, 250);
 
 /* ---------- Manter a tela acesa durante o treino (Wake Lock) ---------- */
 let wakeLock = null;
@@ -532,42 +624,105 @@ $('#sheet').addEventListener('click', (e) => { if (e.target.id === 'sheet') clos
    ===================================================================== */
 const TAB_OF = { home: 'treino', treino: 'treino', registrar: 'treino', treinos: 'treinos', editar: 'treinos', novo: 'treinos', historico: 'historico' };
 
-function setHeader(title, showBack) {
+// Ponto do dia: muda à meia-noite e percorre os 999 pontos em sequência
+function caminhoPoint(d = new Date()) {
+  const dayNumber = Math.floor(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 86_400_000);
+  return (dayNumber % 999) + 1;
+}
+
+function setHeader(title, showBack, opts = {}) {
   const r = route().name;
   $('#title').textContent = title;
+  $('#kicker').textContent = opts.kicker || '';
+  $('#kicker').hidden = !opts.kicker;
   $('#btnBack').hidden = !showBack;
   $('#btnSettings').hidden = r === 'config';
   $('#btnAdd').hidden = r !== 'treinos';
+  const dp = $('#dailyPoint');
+  if (opts.daily) {
+    const n = caminhoPoint();
+    dp.href = `https://escriva.org/pt-br/camino/${n}/`;
+    dp.querySelector('b').textContent = n;
+    dp.setAttribute('aria-label', `Ler o ponto ${n} de Caminho no site oficial`);
+  }
+  dp.hidden = !opts.daily;
   document.querySelectorAll('.tabbar a').forEach((a) => a.classList.toggle('active', a.dataset.tab === TAB_OF[r]));
 }
 
 const dot = (color, size = 10) => `<span class="swatch-dot" style="background:${esc(color)};width:${size}px;height:${size}px"></span>`;
 
+function sessionProgress(s) {
+  if (s.type === 'amrap') return s.startedAt ? `${fmtAmrap(s.rounds, s.extra)} até agora` : 'Ainda não começou';
+  if (s.type === 'corrida') return s.accMs || s.runStart ? `${fmtDuration(runElapsed(s) / 1000)} ${s.runStart ? 'correndo' : 'pausado'}` : 'Ainda não começou';
+  return `${doneCount(s)} de ${totalCount(s)} séries feitas`;
+}
+
+// Faixa da semana (segunda a domingo), com os dias treinados pintados na cor do treino
+function weekStrip() {
+  const now = new Date();
+  const monday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - ((now.getDay() + 6) % 7));
+  const byDate = {};
+  getSessions().forEach((s) => { (byDate[s.date] = byDate[s.date] || new Set()).add(s.workout); });
+  let trained = 0;
+  const days = Array.from({ length: 7 }, (_, k) => {
+    const d = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + k);
+    const iso = isoDate(d);
+    const names = [...(byDate[iso] || [])];
+    if (names.length) trained++;
+    // Mais de um treino no dia: o círculo é dividido em fatias (conic-gradient)
+    const colors = names.map(colorOf);
+    const bg = colors.length > 1
+      ? `conic-gradient(${colors.map((c, i) => `${c} ${(i * 100) / colors.length}% ${((i + 1) * 100) / colors.length}%`).join(', ')})`
+      : colors[0] || '';
+    const cls = ['wd', names.length && 'has', iso === today() && 'today', iso > today() && 'future'].filter(Boolean).join(' ');
+    return `<div class="${cls}" title="${esc(names.join(', '))}"><span class="wd-name">${DAY_SHORT[d.getDay()].charAt(0)}</span>
+      <span class="wd-num" ${bg ? `style="background:${bg}"` : ''}>${d.getDate()}</span></div>`;
+  });
+  return `<section class="week" aria-label="Esta semana">
+    <div class="week-head"><span>Esta semana</span><b>${trained} ${trained === 1 ? 'dia' : 'dias'} de treino</b></div>
+    <div class="week-days">${days.join('')}</div></section>`;
+}
+
 /* ---------- Aba Treino: início ---------- */
 function renderHome() {
-  setHeader('Treino', false);
+  const now = new Date();
+  setHeader('Treino', false, { daily: true, kicker: now.toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long' }) });
   const s = state.session;
-  const sug = suggestedWorkout();
+  const sugName = !s && suggestedWorkout();
+  const sugIndex = state.workouts.findIndex((w) => w.name === sugName);
   let html = '';
+
+  // Cartão de destaque: o treino em andamento ou o sugerido para hoje
+  const hero = (w, label, sub, action, cta, i) => `
+    <button class="hero" style="--wc:${esc(w.color)}" data-action="${action}" ${i !== undefined ? `data-i="${i}"` : ''}>
+      <span class="hero-top"><span class="hero-icon">${icon(w.type)}</span>${label}</span>
+      <span class="hero-name">${esc(w.name)}</span>
+      <span class="hero-sub">${esc(sub)}</span>
+      <span class="hero-cta">${cta} →</span>
+    </button>`;
   if (s) {
-    const progress = s.type === 'amrap'
-      ? (s.startedAt ? `${fmtAmrap(s.rounds, s.extra)} até agora` : 'Ainda não começou')
-      : `${doneCount(s)} de ${totalCount(s)} séries feitas`;
-    html += `<button class="workout-card suggested" data-action="resume">
-      <h2>${dot(colorOf(s.workout), 12)}Continuar ${esc(s.workout)}</h2><div class="muted">${progress}</div></button>`;
+    const w = workoutByName(s.workout) || { name: s.workout, color: UNKNOWN_COLOR, type: s.type };
+    html += hero(w, 'Em andamento', sessionProgress(s), 'resume', 'Continuar');
+  } else if (sugIndex >= 0) {
+    const w = state.workouts[sugIndex];
+    html += hero(w, 'Treino de hoje', `${w.days.length ? `${fmtDays(w.days)} · ` : ''}${workoutSummary(w)}`, 'start', 'Começar', sugIndex);
   }
-  html += `<div class="section-title">${s ? 'Ou começar outro' : 'Qual é o treino de hoje?'}</div>`;
-  state.workouts.forEach((w, i) => {
-    const isSug = !s && w.name === sug;
-    html += `<button class="workout-card ${isSug ? 'suggested' : ''}" data-action="start" data-i="${i}">
-      <h2>${dot(w.color, 12)}${esc(w.name)}${isSug ? '<span class="badge">Hoje</span>' : ''}
-        ${w.type !== 'musculacao' ? `<span class="type-tag">${TYPES[w.type]}</span>` : ''}</h2>
-      <div class="muted">${w.days.length ? `${fmtDays(w.days)} · ` : ''}${esc(workoutSummary(w))}</div></button>`;
-  });
+
+  html += weekStrip();
+
+  const others = state.workouts.map((w, i) => ({ w, i })).filter(({ w }) => !(s && w.name === s.workout) && w.name !== sugName);
+  html += `<div class="section-title">${s || sugIndex >= 0 ? 'Outros treinos' : 'Escolha o treino'}</div>
+    <div class="tile-grid">${others.map(({ w, i }) => `
+      <button class="tile" style="--wc:${esc(w.color)}" data-action="start" data-i="${i}">
+        <span class="tile-icon">${icon(w.type)}</span>
+        <span class="tile-name">${esc(w.name)}</span>
+        <span class="tile-sub">${w.days.length ? fmtDays(w.days) : TYPES[w.type]}</span>
+      </button>`).join('')}</div>`;
+
   const pending = state.history.filter((h) => !h.synced).length;
   if (pending && Sheets.status().spreadsheet) {
-    html += `<p class="muted" style="margin-top:16px">${pending} registros aguardando envio.
-      <button class="chip" data-action="sync">Sincronizar</button></p>`;
+    html += `<div class="sync-note muted"><span>${pending} registros aguardando envio</span>
+      <button class="chip" data-action="sync">Sincronizar</button></div>`;
   }
   view.innerHTML = html;
 }
@@ -576,15 +731,22 @@ function renderHome() {
 function renderSession() {
   const s = state.session;
   if (!s) { go('#/'); return; }
-  setHeader(s.workout, true);
+  setHeader(s.workout, true, { kicker: TYPES[s.type] });
+  // A cor do treino fica disponível para todo o conteúdo da tela via --wc
+  view.style.setProperty('--wc', colorOf(s.workout));
   if (s.type === 'amrap') renderAmrap(s);
+  else if (s.type === 'corrida') renderRun(s);
   else renderStrength(s);
 }
 
 function renderStrength(s) {
   const last = lastByExercise();
   const nxt = nextSet(s);
-  let html = '';
+  const total = totalCount(s);
+  const done = doneCount(s);
+  let html = total ? `<div class="session-head">${icon('musculacao')}
+    <div class="progress"><div style="width:${(done / total) * 100}%"></div></div>
+    <span>${done} de ${total} séries</span></div>` : '';
   if (!s.exercises.length) {
     html += `<p>Este treino ainda não tem exercícios.</p>
       <button class="btn btn-primary" data-action="edit-current">Adicionar exercícios</button>`;
@@ -596,7 +758,8 @@ function renderStrength(s) {
       ? `Última vez (${fmtDate(prev.date)}): ${prev.sets.map((p) => (hasWeight(p.weight) ? `${p.reps}×${fmtNum(p.weight)}` : p.reps)).join(' · ')}${prev.sets.some((p) => hasWeight(p.weight)) ? ' kg' : ''}`
       : 'Primeira vez neste exercício';
     html += `<section class="exercise ${sets.every(Boolean) ? 'complete' : ''}">
-      <div class="exercise-head"><h3>${esc(ex.name)}</h3><span class="muted">${ex.sets}×${ex.reps}</span></div>
+      <div class="exercise-head"><h3>${esc(ex.name)}</h3>
+        <span class="count-tag">${sets.filter(Boolean).length}/${ex.sets} · ${ex.sets}×${ex.reps}</span></div>
       <div class="last muted">${esc(prevTxt)}</div>
       <div class="sets">${sets.map((v, si) => {
         const isNext = nxt && nxt[0] === ei && nxt[1] === si;
@@ -617,7 +780,7 @@ function renderAmrap(s) {
   const prev = getSessions().filter((x) => x.workout === s.workout && sessionKind(x) === 'amrap').pop();
   const prevTxt = prev ? (() => { const r = amrapResult(prev); return `Última vez (${fmtDate(prev.date)}): ${fmtAmrap(r.rounds, r.extra)}`; })() : 'Primeira vez';
   view.innerHTML = `
-    <div class="amrap-clock ${timeUp ? 'over' : ''}" id="amrapClock"></div>
+    <div class="big-clock ${timeUp ? 'over' : ''}" id="amrapClock"></div>
     <p class="muted" style="text-align:center;margin:0 0 12px">${!started
       ? `${s.capMin} minutos para fazer o máximo de rodadas`
       : timeUp ? 'Tempo esgotado! Confira e salve o resultado.' : 'Toque em +1 a cada rodada completa'}</p>
@@ -649,6 +812,60 @@ function renderAmrap(s) {
     e.target.value = s.extra;
     save('session');
   });
+}
+
+/* ---------- Aba Treino: corrida ---------- */
+function renderRun(s) {
+  const elapsed = runElapsed(s) / 1000;
+  const started = s.accMs > 0 || !!s.runStart;
+  const prev = getSessions().filter((x) => x.workout === s.workout && sessionKind(x) === 'corrida').pop();
+  const prevBox = prev ? `<p class="muted center" style="margin-top:14px">Última corrida (${fmtDate(prev.date)}): ${esc(fmtRun(runResult(prev)))}</p>` : '';
+
+  if (s.form) {
+    // Formulário final: distância, tempo (vem do cronômetro, mas dá para corrigir), data e observação
+    view.innerHTML = `
+      <label class="form-label" for="rDist">Distância (km)</label>
+      <div class="stepper">
+        <button type="button" data-action="r-dist" data-d="-0.5">−</button>
+        <input id="rDist" type="number" inputmode="decimal" step="0.01" min="0" placeholder="5">
+        <button type="button" data-action="r-dist" data-d="0.5">+</button>
+      </div>
+      <label class="form-label" for="rTime">Tempo (mm:ss ou h:mm:ss)</label>
+      <input id="rTime" class="text-input" inputmode="numeric" placeholder="25:30" value="${elapsed >= 1 ? fmtDuration(elapsed) : ''}">
+      <div class="pace-preview"><span class="muted">Ritmo médio</span><b id="rPace">—</b></div>
+      <label class="form-label" for="rDate">Data</label>
+      <input id="rDate" class="text-input" type="date" value="${s.date}" max="${today()}">
+      <label class="form-label" for="rNote">Observação (opcional)</label>
+      <input id="rNote" class="text-input" maxlength="200" placeholder="Ex.: parque, intervalado">
+      <div class="form-actions">
+        ${started ? '<button type="button" class="btn" data-action="run-back">Voltar</button>' : ''}
+        <button class="btn btn-primary" data-action="run-save">Salvar corrida</button>
+      </div>
+      ${prevBox}
+      <button class="btn btn-ghost btn-block" data-action="discard" style="margin-top:12px">Descartar</button>`;
+    const updatePace = () => {
+      const km = parseNum($('#rDist').value);
+      const sec = parseDuration($('#rTime').value);
+      $('#rPace').textContent = km > 0 && sec > 0 ? `${fmtPace(sec / km)} /km` : '—';
+    };
+    $('#rDist').addEventListener('input', updatePace);
+    $('#rTime').addEventListener('input', updatePace);
+    return;
+  }
+
+  const running = !!s.runStart;
+  view.innerHTML = `
+    <div class="big-clock ${started && !running ? 'paused' : ''}" id="runClock">${fmtDuration(elapsed)}</div>
+    <p class="muted center" style="margin:0 0 12px">${!started ? 'Toque em Começar quando sair para correr' : running ? 'Correndo… a tela fica acesa' : 'Pausado'}</p>
+    ${!started ? `
+      <button class="btn btn-primary btn-block btn-huge" data-action="run-toggle">Começar</button>
+      <button class="btn btn-ghost btn-block" data-action="run-manual" style="margin-top:10px">Registrar corrida já feita</button>` : `
+      <div class="row2">
+        <button class="btn btn-huge" data-action="run-toggle">${running ? 'Pausar' : 'Continuar'}</button>
+        <button class="btn btn-primary btn-huge" data-action="run-stop">Finalizar</button>
+      </div>`}
+    ${prevBox}
+    <button class="btn btn-ghost btn-block" data-action="discard" style="margin-top:12px">Descartar</button>`;
 }
 
 /* ---------- Aba Treino: registrar presença (ex.: Jiu-Jitsu) ---------- */
@@ -694,8 +911,8 @@ function savePresence(i) {
 function renderWorkoutList() {
   setHeader('Editar treinos', false);
   view.innerHTML = state.workouts.map((w, i) => `
-    <button class="list-row" data-action="edit" data-i="${i}">
-      ${dot(w.color, 14)}
+    <button class="list-row" data-action="edit" data-i="${i}" style="--wc:${esc(w.color)}">
+      <span class="tile-icon">${icon(w.type)}</span>
       <span class="grow"><strong>${esc(w.name)}</strong>
         <span class="muted">${TYPES[w.type]}${w.days.length ? ` · ${fmtDays(w.days)}` : ''} · ${esc(workoutSummary(w))}</span></span>
       <span class="chev" aria-hidden="true">›</span>
@@ -717,8 +934,13 @@ const TYPE_FORM = {
     placeholder: 'Flexões; 15\nAgachamentos; 10\nBarras; 5',
   },
   presenca: {
-    hint: 'Só registra que você foi, com duração e observação. Ex.: Jiu-Jitsu, corrida, aula.',
+    hint: 'Só registra que você foi, com duração e observação. Ex.: Jiu-Jitsu, aula, natação.',
     minutes: 'Duração padrão (min)',
+    exLabel: null,
+  },
+  corrida: {
+    hint: 'Cronômetro com pausa e distância; o app calcula o ritmo por km.',
+    minutes: null,
     exLabel: null,
   },
 };
@@ -741,7 +963,7 @@ function renderEditForm(i) {
       <input id="wName" name="name" class="text-input" maxlength="40" value="${esc(w.name)}" placeholder="Ex.: Superiores">
       <span class="form-label">Tipo</span>
       <div class="segmented">${Object.entries(TYPES).map(([k, label]) => `
-        <label><input type="radio" name="type" value="${k}" ${w.type === k ? 'checked' : ''}><span>${label}</span></label>`).join('')}</div>
+        <label><input type="radio" name="type" value="${k}" ${w.type === k ? 'checked' : ''}>${icon(k)}<span>${label}</span></label>`).join('')}</div>
       <p class="muted hint" id="typeHint"></p>
       <span class="form-label">Cor</span>
       <div class="swatches">${PALETTE.map((c, k) => `
@@ -813,7 +1035,7 @@ function saveWorkoutForm(form, i) {
   if (!name) return fail('Dê um nome ao treino.');
   if (state.workouts.some((w, k) => k !== i && w.name.toLowerCase() === name.toLowerCase())) return fail('Já existe um treino com esse nome.');
   let exercises = [];
-  if (type !== 'presenca') {
+  if (type === 'musculacao' || type === 'amrap') {
     const parsed = parseExercises(fd.get('exercises') || '', type);
     if (parsed.errors.length) {
       return fail(`Não entendi a ${parsed.errors.join(', ')}. Use ${type === 'amrap' ? '"Nome; 15"' : '"Nome; 4x12"'}.`);
@@ -850,7 +1072,7 @@ function renameWorkout(from, to) {
 }
 
 /* ---------- Aba Histórico ---------- */
-const ui = { month: null, day: null, chartWorkout: null, chartMetric: 'volume' };
+const ui = { month: null, day: null, chartWorkout: null, chartMetric: 'volume', runMetric: 'pace' };
 
 function renderHistory() {
   setHeader('Histórico', false);
@@ -921,7 +1143,42 @@ function renderEvolution(sessions) {
   const mine = sessions.filter((s) => s.workout === w.name);
 
   let title; let sub; let controls = ''; let draw; let rows;
-  if (w.type === 'presenca') {
+  // Os últimos 6 meses, do mais antigo ao atual: [{ key: '2026-12', name: 'dezembro' }, ...]
+  const lastMonths = () => Array.from({ length: 6 }, (_, k) => {
+    const d = new Date(new Date().getFullYear(), new Date().getMonth() - (5 - k), 1);
+    return { key: `${d.getFullYear()}-${pad(d.getMonth() + 1)}`, name: MONTHS[d.getMonth()] };
+  });
+  if (w.type === 'corrida') {
+    const runs = mine.filter((s) => sessionKind(s) === 'corrida').map((s) => ({ date: s.date, ...runResult(s) }));
+    if (!['pace', 'dist', 'month'].includes(ui.runMetric)) ui.runMetric = 'pace';
+    controls = `<select class="select" id="chartMetric" data-key="runMetric" aria-label="Medida do gráfico">
+      <option value="pace">Ritmo médio (min/km)</option>
+      <option value="dist">Distância por corrida</option>
+      <option value="month">Km por mês</option></select>`;
+    if (ui.runMetric === 'month') {
+      const bars = lastMonths().map(({ key, name }) => {
+        const list = runs.filter((r) => r.date.startsWith(key));
+        const km = list.reduce((a, r) => a + r.km, 0);
+        return { label: name.slice(0, 3), y: Math.round(km * 10) / 10, tip: `${fmtKm(km)} km`, tipSub: `${name} · ${list.length} ${list.length === 1 ? 'corrida' : 'corridas'}` };
+      });
+      title = 'Km por mês';
+      sub = 'Últimos 6 meses';
+      rows = bars.map((b) => [b.tipSub.split(' ·')[0], b.tip]);
+      draw = (el) => drawBarChart(el, bars, w.color);
+    } else if (ui.runMetric === 'dist') {
+      const pts = runs.filter((r) => r.km).map((r) => ({ date: r.date, y: r.km, text: `${fmtKm(r.km)} km` }));
+      title = 'Distância por corrida';
+      sub = 'Em km';
+      rows = pts.map((p) => [fmtDate(p.date), p.text]);
+      draw = (el) => drawLineChart(el, pts, w.color, (v) => fmtNum(v));
+    } else {
+      const pts = runs.filter((r) => r.pace).map((r) => ({ date: r.date, y: r.pace, text: `${fmtPace(r.pace)} /km` }));
+      title = 'Ritmo médio';
+      sub = 'Minutos por km: quanto menor, mais rápido';
+      rows = pts.map((p) => [fmtDate(p.date), p.text]);
+      draw = (el) => drawLineChart(el, pts, w.color, fmtPace);
+    }
+  } else if (w.type === 'presenca') {
     // Barras: quantos treinos por mês, nos últimos 6 meses
     const bars = [];
     const ref = new Date();
@@ -953,7 +1210,7 @@ function renderEvolution(sessions) {
     const anyWeight = strength.some((s) => s.rows.some((r) => hasWeight(r.weight)));
     const valid = ['volume', 'reps', ...exNames.map((n) => `ex:${n}`)];
     if (!valid.includes(ui.chartMetric)) ui.chartMetric = anyWeight ? 'volume' : 'reps';
-    controls = `<select class="select" id="chartMetric" aria-label="Medida do gráfico">
+    controls = `<select class="select" id="chartMetric" data-key="chartMetric" aria-label="Medida do gráfico">
       <option value="volume">Volume do treino (kg × reps)</option>
       <option value="reps">Repetições totais</option>
       ${exNames.map((n) => `<option value="ex:${esc(n)}">Carga máxima: ${esc(n)}</option>`).join('')}</select>`;
@@ -987,12 +1244,13 @@ function renderEvolution(sessions) {
     <p class="muted chart-sub">${esc(sub)}</p>
     <div class="chart-wrap" id="chart"></div>
     ${rows.length ? `<details class="data-table"><summary>Ver dados</summary><table>
-      <thead><tr><th>${w.type === 'presenca' ? 'Mês' : 'Data'}</th><th>Valor</th></tr></thead>
+      <thead><tr><th>${w.type === 'presenca' || (w.type === 'corrida' && ui.runMetric === 'month') ? 'Mês' : 'Data'}</th><th>Valor</th></tr></thead>
       <tbody>${rows.slice().reverse().map(([a, b]) => `<tr><td>${esc(a)}</td><td>${esc(b)}</td></tr>`).join('')}</tbody></table></details>` : ''}`;
   const sel = $('#chartMetric');
   if (sel) {
-    sel.value = ui.chartMetric;
-    sel.addEventListener('change', () => { ui.chartMetric = sel.value; renderEvolution(getSessions()); });
+    const key = sel.dataset.key; // qual preferência este seletor controla (musculação ou corrida)
+    sel.value = ui[key];
+    sel.addEventListener('change', () => { ui[key] = sel.value; renderEvolution(getSessions()); });
   }
   draw($('#chart'));
 }
@@ -1219,7 +1477,7 @@ view.addEventListener('click', (e) => {
     case 'start': {
       const w = state.workouts[i];
       if (w.type === 'presenca') { go(`#/registrar/${i}`); break; }
-      const busy = s && (s.type === 'amrap' ? s.startedAt : doneCount(s));
+      const busy = s && (s.type === 'amrap' ? s.startedAt : s.type === 'corrida' ? (s.accMs || s.runStart) : doneCount(s));
       if (busy && !confirm(`Você tem um ${s.workout} em andamento. Descartar e começar ${w.name}?`)) return;
       stopTimer(); cancelBeeps();
       startSession(w);
@@ -1238,6 +1496,17 @@ view.addEventListener('click', (e) => {
     case 'amrap-minus': s.rounds = Math.max(0, s.rounds - 1); save('session'); render(); break;
     case 'amrap-extra': bump($('#amrapExtra'), Number(b.dataset.d)); break;
     case 'amrap-finish': $('#amrapExtra')?.dispatchEvent(new Event('change')); finishAmrap(); break;
+    case 'run-toggle': runToggle(); break;
+    case 'run-stop': runStop(); break;
+    case 'run-manual': s.form = true; save('session'); render(); break;
+    case 'run-back': s.form = false; save('session'); render(); break;
+    case 'run-save': finishRun(); break;
+    case 'r-dist': {
+      const input = $('#rDist');
+      input.value = Math.max(0, Math.round(((parseNum(input.value) || 0) + Number(b.dataset.d)) * 100) / 100);
+      input.dispatchEvent(new Event('input'));
+      break;
+    }
     case 'p-min': bump($('#pMin'), Number(b.dataset.d)); break;
     case 'p-save': savePresence(i); break;
     case 'edit': go(`#/editar/${i}`); break;
@@ -1307,6 +1576,7 @@ function goBack() {
 function render() {
   const r = route();
   keepAwake(r.name === 'treino');
+  view.style.removeProperty('--wc');
   if (r.name === 'treino') renderSession();
   else if (r.name === 'registrar') renderPresence(Number(r.arg));
   else if (r.name === 'treinos') renderWorkoutList();

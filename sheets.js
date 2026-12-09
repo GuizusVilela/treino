@@ -11,8 +11,8 @@ const Sheets = (() => {
   const TAB_WORKOUTS = 'Treinos';
   const TAB_HISTORY = 'Histórico';
   const HEAD_WORKOUTS = ['Treino', 'Exercício', 'Séries', 'Repetições', 'Tipo', 'Cor', 'Dias', 'Minutos'];
-  const HEAD_HISTORY = ['ID', 'Data', 'Treino', 'Exercício', 'Série', 'Repetições', 'Carga (kg)', 'Minutos', 'Observação'];
-  const TYPE_LABEL = { musculacao: 'Musculação', presenca: 'Presença', amrap: 'Contra o tempo' };
+  const HEAD_HISTORY = ['ID', 'Data', 'Treino', 'Exercício', 'Série', 'Repetições', 'Carga (kg)', 'Minutos', 'Observação', 'Distância (km)'];
+  const TYPE_LABEL = { musculacao: 'Musculação', presenca: 'Presença', amrap: 'Contra o tempo', corrida: 'Corrida' };
   const DAY_NAMES = ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb'];
 
   let tokenClient = null;
@@ -243,26 +243,26 @@ const Sheets = (() => {
     const id = requireSheet();
     const rows = entries.map((h) => [
       h.id, h.date, safeText(h.workout), safeText(h.exercise), h.set, h.reps ?? '', h.weight ?? '',
-      h.minutes ?? '', h.note ? safeText(h.note) : '',
+      h.minutes ?? '', h.note ? safeText(h.note) : '', h.distance ?? '',
     ]);
     // USER_ENTERED faz a planilha entender a data como data (bom para gráficos)
-    await api(`/${id}/values/${range(TAB_HISTORY, 'A1:I1')}:append?valueInputOption=USER_ENTERED&insertDataOption=INSERT_ROWS`, {
+    await api(`/${id}/values/${range(TAB_HISTORY, 'A1:J1')}:append?valueInputOption=USER_ENTERED&insertDataOption=INSERT_ROWS`, {
       method: 'POST', interactive, body: { values: rows },
     });
     if (!historyHeaderChecked) {
-      // Planilhas criadas na versão anterior não tinham as colunas Minutos e Observação
-      await api(`/${id}/values/${range(TAB_HISTORY, 'A1:I1')}?valueInputOption=RAW`, { method: 'PUT', body: { values: [HEAD_HISTORY] } });
+      // Planilhas de versões anteriores não tinham todas as colunas (Minutos, Observação, Distância)
+      await api(`/${id}/values/${range(TAB_HISTORY, 'A1:J1')}?valueInputOption=RAW`, { method: 'PUT', body: { values: [HEAD_HISTORY] } });
       historyHeaderChecked = true;
     }
   }
 
   async function loadHistory(interactive) {
     const id = requireSheet();
-    const res = await api(`/${id}/values/${range(TAB_HISTORY, 'A2:I')}?valueRenderOption=UNFORMATTED_VALUE&dateTimeRenderOption=SERIAL_NUMBER`, { interactive });
+    const res = await api(`/${id}/values/${range(TAB_HISTORY, 'A2:J')}?valueRenderOption=UNFORMATTED_VALUE&dateTimeRenderOption=SERIAL_NUMBER`, { interactive });
     const num = (v) => (v === '' || v === undefined || v === null ? null : Number(v));
     return (res.values || [])
       .filter((r) => r[0] && r[3])
-      .map(([rid, date, workout, exercise, set, reps, weight, minutes, note]) => ({
+      .map(([rid, date, workout, exercise, set, reps, weight, minutes, note, distance]) => ({
         id: String(rid),
         sessionId: String(rid).split('-')[0],
         date: toISODate(date),
@@ -273,6 +273,7 @@ const Sheets = (() => {
         weight: num(weight),
         minutes: num(minutes),
         note: note ? unquote(note) : '',
+        distance: num(distance),
       }));
   }
 
