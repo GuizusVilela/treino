@@ -1,0 +1,1341 @@
+'use strict';
+
+/* =====================================================================
+   1. UTILITÁRIOS
+   ===================================================================== */
+const CFG = window.APP_CONFIG || {};
+const $ = (sel) => document.querySelector(sel);
+const view = $('#view');
+
+// Escapa texto antes de colocar no HTML (evita que um nome com "<script>" vire código)
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) =>
+  ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+const pad = (n) => String(n).padStart(2, '0');
+const isoDate = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const today = () => isoDate(new Date());
+const fmtDate = (iso) => { const [, m, d] = String(iso).split('-'); return d ? `${d}/${m}` : iso; };
+const fmtNum = (n) => (Math.round(n * 10) / 10).toLocaleString('pt-BR');
+const fmtKg = (w) => (w === null || w === undefined || w === '' ? '' : `${fmtNum(w)} kg`);
+const fmtClock = (s) => `${Math.floor(s / 60)}:${pad(s % 60)}`;
+const hasWeight = (w) => w !== null && w !== undefined && w !== '';
+
+// localStorage pode falhar (aba anônima, armazenamento cheio), então sempre com try/catch
+const store = {
+  get(key, fallback) {
+    try { const v = localStorage.getItem(key); return v ? JSON.parse(v) : fallback; } catch { return fallback; }
+  },
+  set(key, value) {
+    try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* sem espaço: ignora */ }
+  },
+};
+
+let toastTimer;
+function toast(msg) {
+  const el = $('#toast');
+  el.textContent = msg;
+  el.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { el.hidden = true; }, 2800);
+}
+
+/* =====================================================================
+   2. ESTADO (os dados do app)
+   ===================================================================== */
+// Paleta validada para daltonismo no fundo escuro. A ordem importa: cores vizinhas são bem diferentes.
+const PALETTE = ['#338ced', '#e76624', '#00a888', '#d28e05', '#e24d8b', '#0aac23', '#9887ef', '#eb6263'];
+const UNKNOWN_COLOR = '#6b7280';
+const TYPES = { musculacao: 'Musculação', presenca: 'Presença', amrap: 'Contra o tempo' };
+const DAY_SHORT = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
+const MONTHS = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
+
+const DEFAULT_WORKOUTS = [
+  { name: 'Push', type: 'musculacao', color: PALETTE[0], exercises: [
+    { name: 'Bíceps inclinado', sets: 4, reps: 12 },
+    { name: 'Voador máquina', sets: 4, reps: 12 },
+    { name: 'Tríceps corda', sets: 3, reps: 12 },
+    { name: 'Tríceps testa na polia', sets: 3, reps: 12 },
+    { name: 'Desenvolvimento', sets: 3, reps: 12 },
+  ] },
+  { name: 'Pull', type: 'musculacao', color: PALETTE[1], exercises: [] },
+  { name: 'Legs', type: 'musculacao', color: PALETTE[2], exercises: [] },
+  { name: 'Jiu-Jitsu', type: 'presenca', color: PALETTE[3], days: [2, 4], minutes: 60, exercises: [] },
+  { name: 'Cindy', type: 'amrap', color: PALETTE[4], minutes: 20, exercises: [
+    { name: 'Flexões', sets: 1, reps: 15 },
+    { name: 'Agachamentos', sets: 1, reps: 10 },
+    { name: 'Barras', sets: 1, reps: 5 },
+  ] },
+];
+
+// Garante que todo treino tenha todos os campos, mesmo vindo de uma versão antiga ou da planilha
+function normalizeWorkout(w, i) {
+  const type = TYPES[w.type] ? w.type : 'musculacao';
+  return {
+    name: String(w.name || '').trim() || `Treino ${i + 1}`,
+    type,
+    color: /^#[0-9a-f]{6}$/i.test(w.color || '') ? w.color : PALETTE[i % PALETTE.length],
+    days: Array.isArray(w.days) ? w.days.map(Number).filter((d) => d >= 0 && d <= 6) : [],
+    minutes: Number(w.minutes) > 0 ? Number(w.minutes) : (type === 'amrap' ? 20 : type === 'presenca' ? 60 : null),
+    exercises: (w.exercises || []).filter((e) => e && e.name).map((e) => ({
+      name: String(e.name), sets: type === 'amrap' ? 1 : (Number(e.sets) || 3), reps: Number(e.reps) || 10,
+    })),
+  };
+}
+
+const state = {
+  workouts: (store.get('workouts', null) || DEFAULT_WORKOUTS).map(normalizeWorkout),
+  // Treino em andamento (musculação ou contra o tempo)
+  session: store.get('session', null),
+  // Uma linha por série (ou por registro): { id, sessionId, date, workout, exercise, set, reps, weight, minutes, note, synced }
+  history: store.get('history', []),
+  // true = os treinos foram alterados aqui e ainda não foram enviados à planilha
+  workoutsDirty: store.get('workoutsDirty', false),
+};
+const save = (key) => store.set(key, state[key]);
+
+// Migração da versão 1: adiciona Jiu-Jitsu e Cindy e marca para enviar à planilha
+if (store.get('schema', 1) < 2) {
+  for (const def of DEFAULT_WORKOUTS) {
+    if (!state.workouts.some((w) => w.name.toLowerCase() === def.name.toLowerCase())) {
+      state.workouts.push(normalizeWorkout(def, state.workouts.length));
+    }
+  }
+  if (state.session && !state.session.type) state.session.type = 'musculacao';
+  state.workoutsDirty = true;
+  save('workouts'); save('workoutsDirty'); save('session');
+  store.set('schema', 2);
+}
+
+const restSeconds = () => store.get('restSeconds', CFG.REST_SECONDS || 60);
+const workoutByName = (name) => state.workouts.find((w) => w.name === name);
+const colorOf = (name) => (workoutByName(name) || {}).color || UNKNOWN_COLOR;
+
+function fmtDays(days) {
+  const names = [...days].sort().map((d) => DAY_SHORT[d]);
+  return names.length > 1 ? `${names.slice(0, -1).join(', ')} e ${names[names.length - 1]}` : (names[0] || '');
+}
+function workoutSummary(w) {
+  if (w.type === 'presenca') return `${w.minutes} min`;
+  if (w.type === 'amrap') return `${w.minutes} min · ${w.exercises.map((e) => `${e.reps} ${e.name}`).join(' · ')}`;
+  return w.exercises.length ? w.exercises.map((e) => e.name).join(' · ') : 'Nenhum exercício ainda';
+}
+const fmtAmrap = (r, e) => `${r} rodada${r === 1 ? '' : 's'}${e ? ` + ${e} reps` : ''}`;
+
+// Agrupa o histórico por sessão (um treino feito num dia)
+function getSessions() {
+  const map = new Map();
+  for (const h of state.history) {
+    let s = map.get(h.sessionId);
+    if (!s) { s = { id: h.sessionId, date: h.date, workout: h.workout, rows: [] }; map.set(h.sessionId, s); }
+    s.rows.push(h);
+  }
+  return [...map.values()].sort((a, b) => (a.date + a.id).localeCompare(b.date + b.id));
+}
+function sessionKind(s) {
+  if (s.rows.some((r) => r.exercise === 'Rodadas')) return 'amrap';
+  if (s.rows.length === 1 && s.rows[0].exercise === 'Treino' && (s.rows[0].reps === null || s.rows[0].reps === undefined)) return 'presenca';
+  return 'musculacao';
+}
+function amrapResult(s) {
+  const r = s.rows.find((x) => x.exercise === 'Rodadas');
+  const e = s.rows.find((x) => x.exercise === 'Reps extras');
+  return { rounds: r ? r.reps : 0, extra: e ? e.reps : 0 };
+}
+const sessionVolume = (s) => s.rows.reduce((a, r) => a + (r.reps || 0) * (Number(r.weight) || 0), 0);
+function sessionSummary(s) {
+  const kind = sessionKind(s);
+  if (kind === 'amrap') { const { rounds, extra } = amrapResult(s); return fmtAmrap(rounds, extra); }
+  if (kind === 'presenca') { const r = s.rows[0]; return `${r.minutes || '?'} min${r.note ? ` · ${r.note}` : ''}`; }
+  const vol = sessionVolume(s);
+  return `${s.rows.length} séries${vol ? ` · ${fmtNum(vol)} kg de volume` : ''}`;
+}
+
+// Para cada exercício, as séries da última vez que ele foi feito
+function lastByExercise() {
+  const map = {};
+  for (const h of state.history) {
+    const cur = map[h.exercise];
+    const key = h.date + h.sessionId;
+    if (!cur || key > cur.key) map[h.exercise] = { key, date: h.date, sets: [h] };
+    else if (key === cur.key) cur.sets.push(h);
+  }
+  Object.values(map).forEach((m) => m.sets.sort((a, b) => a.set - b.set));
+  return map;
+}
+
+/*
+  Sugestão do dia:
+  1) um treino com dia fixo hoje (ex.: Jiu-Jitsu na terça) que ainda não foi feito;
+  2) senão, o próximo do rodízio de musculação sem dia fixo (Push → Pull → Legs).
+*/
+function suggestedWorkout() {
+  const dow = new Date().getDay();
+  const doneToday = new Set(state.history.filter((h) => h.date === today()).map((h) => h.workout));
+  const fixed = state.workouts.find((w) => w.days.includes(dow) && !doneToday.has(w.name));
+  if (fixed) return fixed.name;
+  const rotation = state.workouts.filter((w) => w.type === 'musculacao' && !w.days.length);
+  if (!rotation.length) return null;
+  const last = [...state.history].reverse().find((h) => rotation.some((w) => w.name === h.workout));
+  if (!last) return rotation[0].name;
+  if (last.date === today()) return null; // já treinou o rodízio hoje
+  const i = rotation.findIndex((w) => w.name === last.workout);
+  return rotation[(i + 1) % rotation.length].name;
+}
+
+const doneCount = (s) => (s.sets || []).flat().filter(Boolean).length;
+const totalCount = (s) => (s.sets || []).flat().length;
+
+function nextSet(s) {
+  for (let e = 0; e < s.sets.length; e++) {
+    const i = s.sets[e].findIndex((v) => !v);
+    if (i >= 0) return [e, i];
+  }
+  return null;
+}
+
+function startSession(w) {
+  const base = { id: Date.now().toString(36), date: today(), workout: w.name, type: w.type, exercises: w.exercises.map((e) => ({ ...e })) };
+  state.session = w.type === 'amrap'
+    ? { ...base, capMin: w.minutes || 20, startedAt: null, rounds: 0, extra: 0 }
+    : { ...base, sets: w.exercises.map((e) => Array(e.sets).fill(null)) };
+  save('session');
+}
+
+// Se você editar o treino no meio da sessão, mantém o que já foi anotado
+function rebuildSession(w) {
+  const s = state.session;
+  if (!s || s.workout !== w.name) return;
+  if (s.type !== w.type) { state.session = null; save('session'); return; }
+  if (s.type === 'amrap') { s.exercises = w.exercises.map((e) => ({ ...e })); save('session'); return; }
+  const old = {};
+  s.exercises.forEach((e, i) => { old[e.name] = s.sets[i]; });
+  s.exercises = w.exercises.map((e) => ({ ...e }));
+  s.sets = w.exercises.map((e) => {
+    const prev = old[e.name] || [];
+    return Array.from({ length: e.sets }, (_, i) => prev[i] || null);
+  });
+  save('session');
+}
+
+function addHistory(entries) {
+  state.history.push(...entries.map((e) => ({ minutes: null, note: '', weight: null, synced: false, ...e })));
+  state.history.sort((a, b) => (a.date + a.id).localeCompare(b.date + b.id));
+  save('history');
+}
+
+// Encerra o treino: salva, tenta sincronizar e volta para o início
+function endSession(msg) {
+  state.session = null;
+  save('session');
+  stopTimer();
+  cancelBeeps();
+  syncNow(true); // chamado ainda "dentro" do toque, para o navegador permitir a janela de login se precisar
+  toast(msg);
+  go('#/');
+}
+
+function finishWorkout() {
+  const s = state.session;
+  const entries = [];
+  s.exercises.forEach((ex, ei) => s.sets[ei].forEach((v, si) => {
+    if (v) entries.push({ id: `${s.id}-${ei}-${si}`, sessionId: s.id, date: s.date, workout: s.workout, exercise: ex.name, set: si + 1, reps: v.reps, weight: v.weight });
+  }));
+  addHistory(entries);
+  endSession('Treino salvo! 💪');
+}
+
+function finishAmrap() {
+  const s = state.session;
+  const base = { sessionId: s.id, date: s.date, workout: s.workout, set: 1, minutes: s.capMin };
+  const entries = [{ ...base, id: `${s.id}-0-0`, exercise: 'Rodadas', reps: s.rounds }];
+  if (s.extra > 0) entries.push({ ...base, id: `${s.id}-0-1`, exercise: 'Reps extras', reps: s.extra });
+  addHistory(entries);
+  endSession(`${s.workout}: ${fmtAmrap(s.rounds, s.extra)} 🔥`);
+}
+
+function markWorkoutsChanged() {
+  save('workouts');
+  state.workoutsDirty = true;
+  save('workoutsDirty');
+  syncNow(true);
+}
+
+/* =====================================================================
+   3. SINCRONIZAÇÃO COM A PLANILHA (a parte do Google está em sheets.js)
+   mode: false = em silêncio (sem abrir login) | true = pode abrir login | 'manual' = botão
+   ===================================================================== */
+let syncing = false;
+async function syncNow(mode) {
+  if (!Sheets.status().spreadsheet || syncing) return;
+  const interactive = !!mode;
+  syncing = true;
+  let sent = 0;
+  try {
+    // 1) envia os registros pendentes
+    const pending = state.history.filter((h) => !h.synced);
+    if (pending.length) {
+      await Sheets.appendHistory(pending, interactive);
+      pending.forEach((h) => { h.synced = true; });
+      save('history');
+      sent = pending.length;
+    }
+    // 2) treinos: se mudaram aqui, envia; senão, baixa o que estiver na planilha
+    if (state.workoutsDirty) {
+      await Sheets.saveWorkouts(state.workouts, interactive);
+      state.workoutsDirty = false;
+      save('workoutsDirty');
+    } else {
+      const remote = await Sheets.loadWorkouts(interactive);
+      if (remote.length) {
+        state.workouts = remote.map(normalizeWorkout);
+        save('workouts');
+        const w = state.session && workoutByName(state.session.workout);
+        if (w) rebuildSession(w);
+      } else {
+        await Sheets.saveWorkouts(state.workouts, interactive);
+      }
+    }
+    // 3) traz registros feitos em outro aparelho
+    mergeHistory(await Sheets.loadHistory(interactive));
+    if (mode === 'manual') toast(sent ? `Sincronizado (${sent} registros enviados)` : 'Tudo sincronizado');
+    else if (sent) toast(`${sent} registros enviados para a planilha`);
+  } catch (err) {
+    console.warn(err);
+    if (interactive) toast(err.message === 'needs-login' ? 'Entre com o Google para sincronizar' : 'Não consegui sincronizar agora. Tento de novo depois.');
+  } finally {
+    syncing = false;
+    // Atualiza a tela, exceto em formulários (para não apagar o que você está digitando)
+    if (!['editar', 'novo', 'registrar'].includes(route().name) && $('#sheet').hidden) render();
+  }
+}
+
+function mergeHistory(rows) {
+  const ids = new Set(state.history.map((h) => h.id));
+  const fresh = rows.filter((r) => r.id && !ids.has(r.id)).map((r) => ({ ...r, synced: true }));
+  if (fresh.length) addHistory(fresh);
+}
+
+/* =====================================================================
+   4. TIMERS E SOM
+   ===================================================================== */
+const T = { end: 0, total: 0, interval: null, oscillators: [], lastBuzz: null };
+let audioCtx = null;
+
+// O navegador só libera o som depois de um toque do usuário: chamamos isto nos botões
+function ensureAudio() {
+  const AC = window.AudioContext || window.webkitAudioContext;
+  if (!audioCtx && AC) audioCtx = new AC();
+  if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume();
+}
+
+// Um bipe = um oscilador (gera a onda sonora) + um controle de volume com "fade" para não estalar
+function scheduleBeep(when, freq, duration) {
+  const osc = audioCtx.createOscillator();
+  const gain = audioCtx.createGain();
+  osc.type = 'square';
+  osc.frequency.value = freq;
+  gain.gain.setValueAtTime(0.0001, when);
+  gain.gain.exponentialRampToValueAtTime(0.35, when + 0.01);
+  gain.gain.exponentialRampToValueAtTime(0.0001, when + duration);
+  osc.connect(gain).connect(audioCtx.destination);
+  osc.start(when);
+  osc.stop(when + duration + 0.05);
+  T.oscillators.push(osc);
+}
+
+// Agenda no relógio de áudio: bipes curtos a 3, 2 e 1 segundo do fim e um longo no zero
+function scheduleCountdown(remainingSec, longBeep = 0.6) {
+  cancelBeeps();
+  if (!audioCtx) return;
+  const now = audioCtx.currentTime;
+  [3, 2, 1].forEach((s) => { if (remainingSec > s) scheduleBeep(now + remainingSec - s, 880, 0.15); });
+  if (remainingSec > 0) scheduleBeep(now + remainingSec, 1320, longBeep);
+}
+
+function cancelBeeps() {
+  T.oscillators.forEach((o) => { try { o.stop(); } catch { /* já parou */ } });
+  T.oscillators = [];
+}
+
+/* ---------- Timer de descanso (musculação) ---------- */
+function startTimer(seconds = restSeconds()) {
+  ensureAudio();
+  T.total = seconds * 1000;
+  T.end = Date.now() + T.total;
+  T.lastBuzz = null;
+  $('#timer').hidden = false;
+  scheduleCountdown(seconds);
+  clearInterval(T.interval);
+  T.interval = setInterval(tickTimer, 200);
+  tickTimer();
+}
+
+function adjustTimer(deltaSeconds) {
+  if (!T.interval) return;
+  T.end = Math.max(Date.now() + 1000, T.end + deltaSeconds * 1000);
+  T.total = Math.max(T.total, T.end - Date.now());
+  T.lastBuzz = null;
+  scheduleCountdown((T.end - Date.now()) / 1000);
+  tickTimer();
+}
+
+function stopTimer() {
+  if (T.interval) cancelBeeps();
+  clearInterval(T.interval);
+  T.interval = null;
+  $('#timer').hidden = true;
+}
+
+// Só atualiza a tela; quem toca o som é o agendamento acima
+function tickTimer() {
+  const el = $('#timer');
+  const ms = T.end - Date.now();
+  if (ms > 0) {
+    const sec = Math.ceil(ms / 1000);
+    $('#timerText').textContent = fmtClock(sec);
+    $('#timerFill').style.width = `${(ms / T.total) * 100}%`;
+    el.classList.toggle('ending', sec <= 3);
+    el.classList.remove('over');
+    if (sec <= 3 && T.lastBuzz !== sec) { T.lastBuzz = sec; navigator.vibrate?.(120); }
+  } else {
+    // Passou do tempo: mostra quanto já excedeu (+0:12) e some depois de 2 min
+    const over = Math.floor(-ms / 1000);
+    $('#timerText').textContent = `+${fmtClock(over)}`;
+    $('#timerFill').style.width = '0%';
+    el.classList.remove('ending');
+    el.classList.add('over');
+    if (T.lastBuzz !== 0) { T.lastBuzz = 0; navigator.vibrate?.([300, 100, 300]); }
+    if (over >= 120) stopTimer();
+  }
+}
+
+$('#timerPlus').addEventListener('click', () => adjustTimer(15));
+$('#timerMinus').addEventListener('click', () => adjustTimer(-15));
+$('#timerSkip').addEventListener('click', stopTimer);
+
+/* ---------- Cronômetro regressivo (contra o tempo) ---------- */
+let amrapBuzz = null;
+const amrapRemaining = (s) => (s.startedAt ? s.startedAt + s.capMin * 60000 - Date.now() : s.capMin * 60000);
+
+function startAmrap() {
+  ensureAudio();
+  const s = state.session;
+  s.startedAt = Date.now();
+  amrapBuzz = null;
+  save('session');
+  scheduleCountdown(s.capMin * 60, 1.2); // bipes no fim (isto limpa agendamentos anteriores)
+  if (audioCtx) scheduleBeep(audioCtx.currentTime + 0.05, 660, 0.25); // bipe de largada
+  render();
+}
+
+function updateAmrapClock() {
+  const el = $('#amrapClock');
+  const s = state.session;
+  if (!el || !s || s.type !== 'amrap') return;
+  if (!s.startedAt) { el.textContent = fmtClock(s.capMin * 60); return; }
+  const ms = amrapRemaining(s);
+  if (ms > 0) {
+    const sec = Math.ceil(ms / 1000);
+    el.textContent = fmtClock(sec);
+    el.classList.toggle('ending', sec <= 10);
+    if (sec <= 3 && amrapBuzz !== sec) { amrapBuzz = sec; navigator.vibrate?.(150); }
+  } else {
+    if (!el.classList.contains('over')) render(); // troca o texto da tela para "tempo esgotado"
+    el.textContent = 'Tempo!';
+    el.classList.add('over');
+    if (amrapBuzz !== 0) { amrapBuzz = 0; navigator.vibrate?.([400, 100, 400]); }
+  }
+}
+setInterval(updateAmrapClock, 250);
+
+/* ---------- Manter a tela acesa durante o treino (Wake Lock) ---------- */
+let wakeLock = null;
+async function keepAwake(on) {
+  try {
+    if (on && 'wakeLock' in navigator && !wakeLock && document.visibilityState === 'visible') {
+      wakeLock = await navigator.wakeLock.request('screen');
+      wakeLock.addEventListener('release', () => { wakeLock = null; });
+    } else if (!on && wakeLock) {
+      await wakeLock.release();
+      wakeLock = null;
+    }
+  } catch { /* navegador sem suporte ou bateria fraca: segue sem */ }
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && route().name === 'treino') keepAwake(true);
+});
+
+/* =====================================================================
+   5. PAINEL DE ANOTAR SÉRIE (musculação)
+   ===================================================================== */
+let editing = null;
+
+function openSheet(ei, si) {
+  const s = state.session;
+  const ex = s.exercises[ei];
+  const cur = s.sets[ei][si];
+  const prevInSession = s.sets[ei].slice(0, si).reverse().find(Boolean);
+  const last = lastByExercise()[ex.name];
+  const lastSet = last && (last.sets.find((p) => p.set === si + 1) || last.sets[last.sets.length - 1]);
+
+  editing = { ei, si, isNew: !cur };
+  $('#sheetEx').textContent = ex.name;
+  $('#sheetSet').textContent = `Série ${si + 1} de ${ex.sets} · meta ${ex.reps} reps`
+    + (lastSet ? ` · última vez ${lastSet.reps}${hasWeight(lastSet.weight) ? ` × ${fmtKg(lastSet.weight)}` : ''}` : '');
+  $('#inReps').value = cur ? cur.reps : ex.reps;
+  // Carga: o que já está anotado > a série anterior de hoje > a última vez
+  const weight = cur ? cur.weight : (prevInSession ? prevInSession.weight : (lastSet ? lastSet.weight : ''));
+  $('#inWeight').value = weight ?? '';
+  $('#sheetClear').hidden = !cur;
+  $('#sheetSave').textContent = cur ? 'Salvar' : 'Salvar e descansar';
+  $('#sheet').hidden = false;
+}
+
+function closeSheet() { $('#sheet').hidden = true; editing = null; }
+
+document.querySelectorAll('[data-step]').forEach((btn) => btn.addEventListener('click', () => {
+  const input = btn.dataset.step === 'reps' ? $('#inReps') : $('#inWeight');
+  const next = Math.max(0, (parseFloat(String(input.value).replace(',', '.')) || 0) + Number(btn.dataset.delta));
+  input.value = next;
+}));
+
+$('#sheetForm').addEventListener('submit', (e) => {
+  e.preventDefault();
+  if (!editing) return;
+  ensureAudio(); // este toque libera o som do timer
+  const reps = parseInt($('#inReps').value, 10);
+  if (!Number.isFinite(reps) || reps < 0) { toast('Informe as repetições'); return; }
+  const w = parseFloat(String($('#inWeight').value).replace(',', '.'));
+  const { ei, si, isNew } = editing;
+  state.session.sets[ei][si] = { reps, weight: Number.isFinite(w) ? w : null };
+  save('session');
+  closeSheet();
+  render();
+  if (isNew) {
+    if (!nextSet(state.session)) { stopTimer(); toast('Treino completo! Toque em Finalizar.'); }
+    else startTimer();
+  }
+});
+
+$('#sheetClear').addEventListener('click', () => {
+  const { ei, si } = editing;
+  state.session.sets[ei][si] = null;
+  save('session');
+  closeSheet();
+  render();
+});
+$('#sheetClose').addEventListener('click', closeSheet);
+$('#sheet').addEventListener('click', (e) => { if (e.target.id === 'sheet') closeSheet(); });
+
+/* =====================================================================
+   6. TELAS
+   ===================================================================== */
+const TAB_OF = { home: 'treino', treino: 'treino', registrar: 'treino', treinos: 'treinos', editar: 'treinos', novo: 'treinos', historico: 'historico' };
+
+function setHeader(title, showBack) {
+  const r = route().name;
+  $('#title').textContent = title;
+  $('#btnBack').hidden = !showBack;
+  $('#btnSettings').hidden = r === 'config';
+  $('#btnAdd').hidden = r !== 'treinos';
+  document.querySelectorAll('.tabbar a').forEach((a) => a.classList.toggle('active', a.dataset.tab === TAB_OF[r]));
+}
+
+const dot = (color, size = 10) => `<span class="swatch-dot" style="background:${esc(color)};width:${size}px;height:${size}px"></span>`;
+
+/* ---------- Aba Treino: início ---------- */
+function renderHome() {
+  setHeader('Treino', false);
+  const s = state.session;
+  const sug = suggestedWorkout();
+  let html = '';
+  if (s) {
+    const progress = s.type === 'amrap'
+      ? (s.startedAt ? `${fmtAmrap(s.rounds, s.extra)} até agora` : 'Ainda não começou')
+      : `${doneCount(s)} de ${totalCount(s)} séries feitas`;
+    html += `<button class="workout-card suggested" data-action="resume">
+      <h2>${dot(colorOf(s.workout), 12)}Continuar ${esc(s.workout)}</h2><div class="muted">${progress}</div></button>`;
+  }
+  html += `<div class="section-title">${s ? 'Ou começar outro' : 'Qual é o treino de hoje?'}</div>`;
+  state.workouts.forEach((w, i) => {
+    const isSug = !s && w.name === sug;
+    html += `<button class="workout-card ${isSug ? 'suggested' : ''}" data-action="start" data-i="${i}">
+      <h2>${dot(w.color, 12)}${esc(w.name)}${isSug ? '<span class="badge">Hoje</span>' : ''}
+        ${w.type !== 'musculacao' ? `<span class="type-tag">${TYPES[w.type]}</span>` : ''}</h2>
+      <div class="muted">${w.days.length ? `${fmtDays(w.days)} · ` : ''}${esc(workoutSummary(w))}</div></button>`;
+  });
+  const pending = state.history.filter((h) => !h.synced).length;
+  if (pending && Sheets.status().spreadsheet) {
+    html += `<p class="muted" style="margin-top:16px">${pending} registros aguardando envio.
+      <button class="chip" data-action="sync">Sincronizar</button></p>`;
+  }
+  view.innerHTML = html;
+}
+
+/* ---------- Aba Treino: treino em andamento ---------- */
+function renderSession() {
+  const s = state.session;
+  if (!s) { go('#/'); return; }
+  setHeader(s.workout, true);
+  if (s.type === 'amrap') renderAmrap(s);
+  else renderStrength(s);
+}
+
+function renderStrength(s) {
+  const last = lastByExercise();
+  const nxt = nextSet(s);
+  let html = '';
+  if (!s.exercises.length) {
+    html += `<p>Este treino ainda não tem exercícios.</p>
+      <button class="btn btn-primary" data-action="edit-current">Adicionar exercícios</button>`;
+  }
+  s.exercises.forEach((ex, ei) => {
+    const sets = s.sets[ei];
+    const prev = last[ex.name];
+    const prevTxt = prev
+      ? `Última vez (${fmtDate(prev.date)}): ${prev.sets.map((p) => (hasWeight(p.weight) ? `${p.reps}×${fmtNum(p.weight)}` : p.reps)).join(' · ')}${prev.sets.some((p) => hasWeight(p.weight)) ? ' kg' : ''}`
+      : 'Primeira vez neste exercício';
+    html += `<section class="exercise ${sets.every(Boolean) ? 'complete' : ''}">
+      <div class="exercise-head"><h3>${esc(ex.name)}</h3><span class="muted">${ex.sets}×${ex.reps}</span></div>
+      <div class="last muted">${esc(prevTxt)}</div>
+      <div class="sets">${sets.map((v, si) => {
+        const isNext = nxt && nxt[0] === ei && nxt[1] === si;
+        return `<button class="set ${v ? 'done' : 'todo'} ${isNext ? 'next' : ''}" data-action="set" data-e="${ei}" data-s="${si}" aria-label="Série ${si + 1}">
+          <span class="reps">${v ? v.reps : ex.reps}</span>
+          <span class="kg">${v ? (esc(fmtKg(v.weight)) || '—') : `S${si + 1}`}</span></button>`;
+      }).join('')}</div></section>`;
+  });
+  html += `<div class="finish-row">
+    <button class="btn btn-primary btn-block" data-action="finish" ${doneCount(s) ? '' : 'disabled'}>Finalizar treino</button>
+    <button class="btn btn-ghost btn-block" data-action="discard" style="margin-top:8px">Descartar treino</button></div>`;
+  view.innerHTML = html;
+}
+
+function renderAmrap(s) {
+  const started = !!s.startedAt;
+  const timeUp = started && amrapRemaining(s) <= 0;
+  const prev = getSessions().filter((x) => x.workout === s.workout && sessionKind(x) === 'amrap').pop();
+  const prevTxt = prev ? (() => { const r = amrapResult(prev); return `Última vez (${fmtDate(prev.date)}): ${fmtAmrap(r.rounds, r.extra)}`; })() : 'Primeira vez';
+  view.innerHTML = `
+    <div class="amrap-clock ${timeUp ? 'over' : ''}" id="amrapClock"></div>
+    <p class="muted" style="text-align:center;margin:0 0 12px">${!started
+      ? `${s.capMin} minutos para fazer o máximo de rodadas`
+      : timeUp ? 'Tempo esgotado! Confira e salve o resultado.' : 'Toque em +1 a cada rodada completa'}</p>
+    ${!started ? '<button class="btn btn-primary btn-block btn-huge" data-action="amrap-start">Começar</button>' : ''}
+    ${started ? `
+    <div class="amrap-round">
+      <div class="count"><b>${s.rounds}</b><span class="muted">rodadas</span>
+        <button class="chip" data-action="amrap-minus" style="margin-top:8px" aria-label="Tirar uma rodada">−1</button></div>
+      <button class="btn btn-primary btn-huge" data-action="amrap-plus">+1 rodada</button>
+    </div>
+    <label class="field"><span>Reps extras (da rodada incompleta)</span>
+      <div class="stepper">
+        <button type="button" data-action="amrap-extra" data-d="-1">−</button>
+        <input id="amrapExtra" type="number" inputmode="numeric" min="0" value="${s.extra}">
+        <button type="button" data-action="amrap-extra" data-d="1">+</button>
+      </div></label>` : ''}
+    <section class="exercise" style="margin-top:12px">
+      <div class="exercise-head"><h3>Cada rodada</h3><span class="muted">${s.exercises.reduce((a, e) => a + e.reps, 0)} reps</span></div>
+      <ul class="exercise-list">${s.exercises.map((e) => `<li><b>${e.reps}</b>${esc(e.name)}</li>`).join('')}</ul>
+      <div class="last muted" style="margin:10px 0 0">${esc(prevTxt)}</div>
+    </section>
+    <div class="finish-row">
+      ${started ? '<button class="btn btn-primary btn-block" data-action="amrap-finish">Finalizar e salvar</button>' : ''}
+      <button class="btn btn-ghost btn-block" data-action="discard" style="margin-top:8px">Descartar</button>
+    </div>`;
+  updateAmrapClock();
+  $('#amrapExtra')?.addEventListener('change', (e) => {
+    s.extra = Math.max(0, parseInt(e.target.value, 10) || 0);
+    e.target.value = s.extra;
+    save('session');
+  });
+}
+
+/* ---------- Aba Treino: registrar presença (ex.: Jiu-Jitsu) ---------- */
+function renderPresence(i) {
+  const w = state.workouts[i];
+  if (!w || w.type !== 'presenca') { go('#/'); return; }
+  setHeader(w.name, true);
+  const mine = getSessions().filter((s) => s.workout === w.name);
+  const monthKey = today().slice(0, 7);
+  const thisMonth = mine.filter((s) => s.date.startsWith(monthKey)).length;
+  const last = mine[mine.length - 1];
+  view.innerHTML = `
+    <section class="exercise">
+      <h3 style="display:flex;align-items:center;gap:8px">${dot(w.color, 12)}Registrar ${esc(w.name)}</h3>
+      <p class="muted" style="margin:6px 0 0">${last ? `Último: ${fmtDate(last.date)}` : 'Primeiro registro'} · ${thisMonth} neste mês</p>
+    </section>
+    <label class="form-label" for="pDate">Data</label>
+    <input id="pDate" class="text-input" type="date" value="${today()}" max="${today()}">
+    <span class="form-label">Duração (min)</span>
+    <div class="stepper">
+      <button type="button" data-action="p-min" data-d="-15">−</button>
+      <input id="pMin" type="number" inputmode="numeric" min="0" max="600" value="${w.minutes || 60}">
+      <button type="button" data-action="p-min" data-d="15">+</button>
+    </div>
+    <label class="form-label" for="pNote">Observação (opcional)</label>
+    <input id="pNote" class="text-input" maxlength="200" placeholder="Ex.: passagem de guarda">
+    <div class="form-actions"><button class="btn btn-primary" data-action="p-save" data-i="${i}">Registrar treino</button></div>`;
+}
+
+function savePresence(i) {
+  const w = state.workouts[i];
+  const d = $('#pDate').value;
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(d) && d <= today() ? d : today();
+  const minutes = Math.max(0, parseInt($('#pMin').value, 10) || 0) || null;
+  const id = Date.now().toString(36);
+  addHistory([{ id: `${id}-0-0`, sessionId: id, date, workout: w.name, exercise: 'Treino', set: 1, reps: null, minutes, note: $('#pNote').value.trim() }]);
+  syncNow(true);
+  toast(`${w.name} registrado 🥋`);
+  go('#/');
+}
+
+/* ---------- Aba Editar treinos ---------- */
+function renderWorkoutList() {
+  setHeader('Editar treinos', false);
+  view.innerHTML = state.workouts.map((w, i) => `
+    <button class="list-row" data-action="edit" data-i="${i}">
+      ${dot(w.color, 14)}
+      <span class="grow"><strong>${esc(w.name)}</strong>
+        <span class="muted">${TYPES[w.type]}${w.days.length ? ` · ${fmtDays(w.days)}` : ''} · ${esc(workoutSummary(w))}</span></span>
+      <span class="chev" aria-hidden="true">›</span>
+    </button>`).join('')
+    + '<button class="list-row add-row" data-action="new">+ Novo treino</button>';
+}
+
+const TYPE_FORM = {
+  musculacao: {
+    hint: 'Séries, repetições e carga, com timer de descanso entre as séries.',
+    minutes: null,
+    exLabel: 'Exercícios (um por linha: Nome; séries x repetições)',
+    placeholder: 'Supino reto; 4x12\nCrucifixo; 3x12',
+  },
+  amrap: {
+    hint: 'Cronômetro regressivo: faça o máximo de rodadas no tempo e conte cada uma.',
+    minutes: 'Tempo limite (min)',
+    exLabel: 'Exercícios de cada rodada (um por linha: Nome; repetições)',
+    placeholder: 'Flexões; 15\nAgachamentos; 10\nBarras; 5',
+  },
+  presenca: {
+    hint: 'Só registra que você foi, com duração e observação. Ex.: Jiu-Jitsu, corrida, aula.',
+    minutes: 'Duração padrão (min)',
+    exLabel: null,
+  },
+};
+
+function nextFreeColor() {
+  const used = new Set(state.workouts.map((w) => w.color));
+  return PALETTE.find((c) => !used.has(c)) || PALETTE[state.workouts.length % PALETTE.length];
+}
+
+function renderEditForm(i) {
+  const isNew = i === null;
+  const w = isNew ? normalizeWorkout({ name: '', color: nextFreeColor() }, state.workouts.length) : state.workouts[i];
+  if (!w) { go('#/treinos'); return; }
+  if (isNew) w.name = '';
+  setHeader(isNew ? 'Novo treino' : `Editar ${w.name}`, true);
+  const exText = w.exercises.map((e) => (w.type === 'amrap' ? `${e.name}; ${e.reps}` : `${e.name}; ${e.sets}x${e.reps}`)).join('\n');
+  view.innerHTML = `
+    <form id="wForm" autocomplete="off" novalidate>
+      <label class="form-label" for="wName">Nome</label>
+      <input id="wName" name="name" class="text-input" maxlength="40" value="${esc(w.name)}" placeholder="Ex.: Superiores">
+      <span class="form-label">Tipo</span>
+      <div class="segmented">${Object.entries(TYPES).map(([k, label]) => `
+        <label><input type="radio" name="type" value="${k}" ${w.type === k ? 'checked' : ''}><span>${label}</span></label>`).join('')}</div>
+      <p class="muted hint" id="typeHint"></p>
+      <span class="form-label">Cor</span>
+      <div class="swatches">${PALETTE.map((c, k) => `
+        <label style="background:${c}" aria-label="Cor ${k + 1}"><input type="radio" name="color" value="${c}" ${w.color === c ? 'checked' : ''}></label>`).join('')}</div>
+      <span class="form-label">Dias fixos (opcional)</span>
+      <div class="day-chips">${DAY_SHORT.map((d, k) => `
+        <label><input type="checkbox" name="days" value="${k}" ${w.days.includes(k) ? 'checked' : ''}><span>${d}</span></label>`).join('')}</div>
+      <p class="muted hint">Nesses dias o treino aparece como "Hoje". Sem dias fixos, a musculação entra no rodízio.</p>
+      <div data-field="minutes">
+        <label class="form-label" for="wMin" id="wMinLabel"></label>
+        <input id="wMin" name="minutes" class="text-input short" type="number" inputmode="numeric" min="1" max="600" value="${w.minutes || ''}">
+      </div>
+      <div data-field="exercises">
+        <label class="form-label" for="wEx" id="wExLabel"></label>
+        <textarea id="wEx" name="exercises" spellcheck="false">${esc(exText)}</textarea>
+      </div>
+      <p id="editErr" style="color:var(--danger)"></p>
+      <div class="form-actions">
+        ${isNew ? '' : `<button type="button" class="btn btn-ghost btn-danger" data-action="delete" data-i="${i}">Excluir</button>`}
+        <button type="submit" class="btn btn-primary">${isNew ? 'Criar treino' : 'Salvar'}</button>
+      </div>
+    </form>`;
+
+  const form = $('#wForm');
+  // Mostra só os campos que fazem sentido para o tipo escolhido
+  const applyType = () => {
+    const t = form.querySelector('input[name="type"]:checked').value;
+    const cfg = TYPE_FORM[t];
+    $('#typeHint').textContent = cfg.hint;
+    form.querySelector('[data-field="minutes"]').hidden = !cfg.minutes;
+    form.querySelector('[data-field="exercises"]').hidden = !cfg.exLabel;
+    $('#wMinLabel').textContent = cfg.minutes || '';
+    $('#wExLabel').textContent = cfg.exLabel || '';
+    $('#wEx').placeholder = cfg.placeholder || '';
+    if (cfg.minutes && !$('#wMin').value) $('#wMin').value = t === 'amrap' ? 20 : 60;
+  };
+  form.addEventListener('change', (e) => { if (e.target.name === 'type') applyType(); });
+  form.addEventListener('submit', (e) => { e.preventDefault(); saveWorkoutForm(form, i); });
+  applyType();
+}
+
+function parseExercises(text, type) {
+  const exercises = [];
+  const errors = [];
+  String(text).split('\n').map((l) => l.trim()).filter(Boolean).forEach((line, n) => {
+    if (type === 'amrap') {
+      // Aceita "Flexões; 15" ou "15 Flexões"
+      const a = line.match(/^(.+?)\s*[;,]\s*(?:\d+\s*[xX×]\s*)?(\d+)$/);
+      const b = line.match(/^(\d+)\s+(.+)$/);
+      if (a) exercises.push({ name: a[1].trim(), sets: 1, reps: +a[2] });
+      else if (b) exercises.push({ name: b[2].trim(), sets: 1, reps: +b[1] });
+      else errors.push(`linha ${n + 1} ("${line}")`);
+    } else {
+      const m = line.match(/^(.+?)\s*[;,]\s*(\d+)\s*[xX×]\s*(\d+)$/);
+      if (m) exercises.push({ name: m[1].trim(), sets: Math.min(+m[2], 20), reps: +m[3] });
+      else errors.push(`linha ${n + 1} ("${line}")`);
+    }
+  });
+  return { exercises, errors };
+}
+
+function saveWorkoutForm(form, i) {
+  const fd = new FormData(form);
+  const isNew = i === null;
+  const old = isNew ? null : state.workouts[i];
+  const fail = (msg) => { $('#editErr').textContent = msg; };
+  const name = String(fd.get('name') || '').trim();
+  const type = String(fd.get('type') || 'musculacao');
+  if (!name) return fail('Dê um nome ao treino.');
+  if (state.workouts.some((w, k) => k !== i && w.name.toLowerCase() === name.toLowerCase())) return fail('Já existe um treino com esse nome.');
+  let exercises = [];
+  if (type !== 'presenca') {
+    const parsed = parseExercises(fd.get('exercises') || '', type);
+    if (parsed.errors.length) {
+      return fail(`Não entendi a ${parsed.errors.join(', ')}. Use ${type === 'amrap' ? '"Nome; 15"' : '"Nome; 4x12"'}.`);
+    }
+    exercises = parsed.exercises;
+  }
+  const minutes = parseInt(fd.get('minutes'), 10);
+  if (type === 'amrap' && !(minutes > 0)) return fail('Informe o tempo limite em minutos.');
+
+  const w = normalizeWorkout({
+    name, type, exercises,
+    color: fd.get('color') || (old && old.color) || nextFreeColor(),
+    days: fd.getAll('days').map(Number),
+    minutes: type === 'musculacao' ? null : minutes,
+  }, isNew ? state.workouts.length : i);
+
+  if (isNew) state.workouts.push(w);
+  else {
+    if (old.name !== w.name) renameWorkout(old.name, w.name);
+    state.workouts[i] = w;
+  }
+  rebuildSession(w);
+  markWorkoutsChanged();
+  toast(isNew ? 'Treino criado' : 'Treino salvo');
+  go('#/treinos');
+  return undefined;
+}
+
+// Renomear: atualiza o histórico local e o treino em andamento
+function renameWorkout(from, to) {
+  state.history.forEach((h) => { if (h.workout === from) h.workout = to; });
+  save('history');
+  if (state.session && state.session.workout === from) { state.session.workout = to; save('session'); }
+}
+
+/* ---------- Aba Histórico ---------- */
+const ui = { month: null, day: null, chartWorkout: null, chartMetric: 'volume' };
+
+function renderHistory() {
+  setHeader('Histórico', false);
+  const now = new Date();
+  if (!ui.month) ui.month = { y: now.getFullYear(), m: now.getMonth() };
+  const { y, m } = ui.month;
+  const monthKey = `${y}-${pad(m + 1)}`;
+  const sessions = getSessions();
+  const monthSessions = sessions.filter((s) => s.date.startsWith(monthKey));
+  const byDate = {};
+  monthSessions.forEach((s) => { (byDate[s.date] = byDate[s.date] || []).push(s); });
+  const daysTrained = Object.keys(byDate).length;
+
+  // Calendário: espaços vazios até o primeiro dia da semana, depois os dias do mês
+  const startDow = new Date(y, m, 1).getDay();
+  const daysIn = new Date(y, m + 1, 0).getDate();
+  let cells = ['D', 'S', 'T', 'Q', 'Q', 'S', 'S'].map((d) => `<div class="dow" aria-hidden="true">${d}</div>`).join('');
+  cells += '<div></div>'.repeat(startDow);
+  for (let d = 1; d <= daysIn; d++) {
+    const iso = `${monthKey}-${pad(d)}`;
+    const list = byDate[iso] || [];
+    const names = [...new Set(list.map((s) => s.workout))];
+    const cls = ['day', list.length && 'has', iso === today() && 'today', iso === ui.day && 'selected'].filter(Boolean).join(' ');
+    cells += `<button class="${cls}" ${list.length ? `data-action="day" data-date="${iso}"` : 'tabindex="-1"'}
+      aria-label="${d} de ${MONTHS[m]}${names.length ? `: ${esc(names.join(', '))}` : ''}">
+      <span>${d}</span><span class="dots">${names.slice(0, 3).map((n) => `<i style="background:${esc(colorOf(n))}"></i>`).join('')}</span></button>`;
+  }
+
+  // Legenda: cada treino com sua cor e quantas vezes foi feito no mês
+  const counts = {};
+  monthSessions.forEach((s) => { counts[s.workout] = (counts[s.workout] || 0) + 1; });
+  const legendNames = [...new Set([...state.workouts.map((w) => w.name), ...Object.keys(counts)])];
+  const legend = legendNames.map((n) => `<span>${dot(colorOf(n))}${esc(n)} <b>${counts[n] || 0}</b></span>`).join('');
+
+  const dayList = ui.day && byDate[ui.day];
+  const detail = dayList ? `<div class="day-detail">
+      <strong>${fmtDate(ui.day)}</strong>
+      ${dayList.map((s) => `<div class="item">${dot(colorOf(s.workout))}<div><b>${esc(s.workout)}</b>
+        <div class="muted">${esc(sessionSummary(s))}</div></div></div>`).join('')}</div>` : '';
+
+  view.innerHTML = `
+    <section class="panel">
+      <div class="month-nav">
+        <button class="icon-btn" data-action="month" data-d="-1" aria-label="Mês anterior">‹</button>
+        <h2>${MONTHS[m]} ${y}</h2>
+        <button class="icon-btn" data-action="month" data-d="1" aria-label="Próximo mês">›</button>
+      </div>
+      <p class="muted" style="margin:0 0 10px;text-align:center">${daysTrained} ${daysTrained === 1 ? 'dia' : 'dias'} de treino</p>
+      <div class="calendar">${cells}</div>
+      <div class="legend">${legend}</div>
+      ${detail}
+    </section>
+    <section class="panel" id="evolution"></section>`;
+  renderEvolution(sessions);
+}
+
+/* =====================================================================
+   7. GRÁFICOS (SVG desenhado à mão, sem bibliotecas)
+   ===================================================================== */
+function renderEvolution(sessions) {
+  const box = $('#evolution');
+  const withData = state.workouts.filter((w) => sessions.some((s) => s.workout === w.name));
+  if (!ui.chartWorkout || !workoutByName(ui.chartWorkout)) ui.chartWorkout = (withData[0] || state.workouts[0] || {}).name;
+  const w = workoutByName(ui.chartWorkout);
+  const chips = state.workouts.map((x) => `<button class="chip ${x.name === ui.chartWorkout ? 'active' : ''}" data-action="chart-w" data-name="${esc(x.name)}">
+    ${dot(x.color)}${esc(x.name)}</button>`).join('');
+  if (!w) { box.innerHTML = '<h2>Evolução</h2><p class="muted empty">Nenhum treino cadastrado.</p>'; return; }
+  const mine = sessions.filter((s) => s.workout === w.name);
+
+  let title; let sub; let controls = ''; let draw; let rows;
+  if (w.type === 'presenca') {
+    // Barras: quantos treinos por mês, nos últimos 6 meses
+    const bars = [];
+    const ref = new Date();
+    for (let k = 5; k >= 0; k--) {
+      const d = new Date(ref.getFullYear(), ref.getMonth() - k, 1);
+      const key = `${d.getFullYear()}-${pad(d.getMonth() + 1)}`;
+      const list = mine.filter((s) => s.date.startsWith(key));
+      const mins = list.reduce((a, s) => a + (s.rows[0].minutes || 0), 0);
+      bars.push({ label: MONTHS[d.getMonth()].slice(0, 3), y: list.length,
+        tip: `${list.length} ${list.length === 1 ? 'treino' : 'treinos'}`, tipSub: `${MONTHS[d.getMonth()]}${mins ? ` · ${mins} min` : ''}` });
+    }
+    title = 'Treinos por mês';
+    sub = 'Últimos 6 meses';
+    rows = bars.map((b) => [b.tipSub.split(' ·')[0], b.tip]);
+    draw = (el) => drawBarChart(el, bars, w.color);
+  } else if (w.type === 'amrap') {
+    const perRound = w.exercises.reduce((a, e) => a + e.reps, 0);
+    const pts = mine.filter((s) => sessionKind(s) === 'amrap').map((s) => {
+      const r = amrapResult(s);
+      return { date: s.date, y: r.rounds + (perRound ? r.extra / perRound : 0), text: fmtAmrap(r.rounds, r.extra) };
+    });
+    title = 'Rodadas por treino';
+    sub = 'Rodadas completas + a fração da rodada incompleta';
+    rows = pts.map((p) => [fmtDate(p.date), p.text]);
+    draw = (el) => drawLineChart(el, pts, w.color, (v) => fmtNum(v));
+  } else {
+    const strength = mine.filter((s) => sessionKind(s) === 'musculacao');
+    const exNames = [...new Set(strength.flatMap((s) => s.rows.map((r) => r.exercise)))];
+    const anyWeight = strength.some((s) => s.rows.some((r) => hasWeight(r.weight)));
+    const valid = ['volume', 'reps', ...exNames.map((n) => `ex:${n}`)];
+    if (!valid.includes(ui.chartMetric)) ui.chartMetric = anyWeight ? 'volume' : 'reps';
+    controls = `<select class="select" id="chartMetric" aria-label="Medida do gráfico">
+      <option value="volume">Volume do treino (kg × reps)</option>
+      <option value="reps">Repetições totais</option>
+      ${exNames.map((n) => `<option value="ex:${esc(n)}">Carga máxima: ${esc(n)}</option>`).join('')}</select>`;
+    let pts;
+    if (ui.chartMetric.startsWith('ex:')) {
+      const ex = ui.chartMetric.slice(3);
+      pts = strength.map((s) => {
+        const ws = s.rows.filter((r) => r.exercise === ex && hasWeight(r.weight)).map((r) => Number(r.weight));
+        return ws.length ? { date: s.date, y: Math.max(...ws), text: fmtKg(Math.max(...ws)) } : null;
+      }).filter(Boolean);
+      title = `Carga máxima: ${ex}`;
+      sub = 'A maior carga usada no exercício em cada treino';
+    } else if (ui.chartMetric === 'reps') {
+      pts = strength.map((s) => { const r = s.rows.reduce((a, x) => a + (x.reps || 0), 0); return { date: s.date, y: r, text: `${r} reps` }; });
+      title = 'Repetições totais';
+      sub = 'Soma das repetições de todas as séries';
+    } else {
+      pts = strength.map((s) => { const v = sessionVolume(s); return { date: s.date, y: v, text: `${fmtNum(v)} kg` }; });
+      title = 'Volume do treino';
+      sub = 'Soma de repetições × carga de cada série';
+    }
+    rows = pts.map((p) => [fmtDate(p.date), p.text]);
+    draw = (el) => drawLineChart(el, pts, w.color, compact);
+  }
+
+  box.innerHTML = `
+    <h2 style="margin-bottom:10px">Evolução</h2>
+    <div class="chip-row">${chips}</div>
+    ${controls}
+    <p class="chart-title">${esc(title)}</p>
+    <p class="muted chart-sub">${esc(sub)}</p>
+    <div class="chart-wrap" id="chart"></div>
+    ${rows.length ? `<details class="data-table"><summary>Ver dados</summary><table>
+      <thead><tr><th>${w.type === 'presenca' ? 'Mês' : 'Data'}</th><th>Valor</th></tr></thead>
+      <tbody>${rows.slice().reverse().map(([a, b]) => `<tr><td>${esc(a)}</td><td>${esc(b)}</td></tr>`).join('')}</tbody></table></details>` : ''}`;
+  const sel = $('#chartMetric');
+  if (sel) {
+    sel.value = ui.chartMetric;
+    sel.addEventListener('change', () => { ui.chartMetric = sel.value; renderEvolution(getSessions()); });
+  }
+  draw($('#chart'));
+}
+
+const compact = (v) => (v >= 1000 ? `${fmtNum(v / 1000)} mil` : fmtNum(v));
+
+// Escolhe marcas "redondas" para o eixo (0, 5, 10... ou 0, 200, 400...)
+function niceTicks(min, max, count = 4) {
+  if (min === max) { const pad1 = Math.abs(min) * 0.1 || 1; min -= pad1; max += pad1; }
+  const raw = (max - min) / count;
+  const mag = 10 ** Math.floor(Math.log10(raw));
+  const f = raw / mag;
+  const step = (f <= 1 ? 1 : f <= 2 ? 2 : f <= 5 ? 5 : 10) * mag;
+  const start = Math.floor(min / step) * step;
+  const ticks = [];
+  for (let v = start; v <= max + step * 0.001; v += step) ticks.push(Math.round(v * 1000) / 1000);
+  if (ticks[ticks.length - 1] < max) ticks.push(ticks[ticks.length - 1] + step);
+  return ticks;
+}
+
+const svgEl = (w, h, inner) => `<svg viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" role="img">${inner}</svg>`;
+
+function drawLineChart(el, pts, color, fmtY) {
+  if (!pts.length) { el.innerHTML = '<p class="muted empty">Ainda sem registros. Faça este treino para ver a evolução.</p>'; return; }
+  const W = Math.max(260, el.clientWidth);
+  const H = 210;
+  const m = { t: 22, r: 16, b: 26, l: 44 };
+  const iw = W - m.l - m.r;
+  const ih = H - m.t - m.b;
+  const ys = pts.map((p) => p.y);
+  const ticks = niceTicks(Math.min(...ys), Math.max(...ys));
+  const y0 = ticks[0];
+  const y1 = ticks[ticks.length - 1];
+  // Um ponto por treino, espaçados igualmente
+  const x = (i) => m.l + (pts.length === 1 ? iw / 2 : (i * iw) / (pts.length - 1));
+  const y = (v) => m.t + ih - ((v - y0) / (y1 - y0 || 1)) * ih;
+
+  let g = '';
+  ticks.forEach((t, k) => {
+    const yy = y(t);
+    g += `<line x1="${m.l}" x2="${W - m.r}" y1="${yy}" y2="${yy}" stroke="${k === 0 ? 'var(--axis)' : 'var(--grid)'}" stroke-width="1"/>`;
+    g += `<text x="${m.l - 8}" y="${yy + 4}" text-anchor="end">${esc(fmtY(t))}</text>`;
+  });
+  const labelIdx = pts.length <= 2 ? pts.map((_, i) => i) : [0, Math.floor((pts.length - 1) / 2), pts.length - 1];
+  [...new Set(labelIdx)].forEach((i) => {
+    const anchor = pts.length === 1 ? 'middle' : i === 0 ? 'start' : i === pts.length - 1 ? 'end' : 'middle';
+    g += `<text x="${x(i)}" y="${H - 6}" text-anchor="${anchor}">${fmtDate(pts[i].date)}</text>`;
+  });
+  const d = pts.map((p, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${y(p.y).toFixed(1)}`).join(' ');
+  g += `<path d="${d}" fill="none" stroke="${color}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`;
+  pts.forEach((p, i) => { g += `<circle cx="${x(i)}" cy="${y(p.y)}" r="4" fill="${color}" stroke="var(--card)" stroke-width="2"/>`; });
+  // Rótulo só no último ponto (o valor mais recente)
+  const li = pts.length - 1;
+  g += `<text x="${x(li)}" y="${y(pts[li].y) - 10}" text-anchor="${pts.length === 1 ? 'middle' : 'end'}" style="fill:var(--text);font-weight:700">${esc(pts[li].text)}</text>`;
+  g += `<line id="cross" x1="0" x2="0" y1="${m.t}" y2="${m.t + ih}" stroke="var(--axis)" stroke-width="1" visibility="hidden"/>`;
+  g += `<circle id="crossDot" r="6" fill="${color}" stroke="var(--card)" stroke-width="2" visibility="hidden"/>`;
+  g += `<rect x="${m.l - 10}" y="0" width="${iw + 20}" height="${H}" fill="transparent" id="hit"/>`;
+  el.innerHTML = svgEl(W, H, g) + '<div class="chart-tip" hidden></div>';
+
+  // Toque/arraste mostra o valor do treino mais próximo
+  const svg = el.querySelector('svg');
+  const tip = el.querySelector('.chart-tip');
+  const cross = el.querySelector('#cross');
+  const cdot = el.querySelector('#crossDot');
+  const show = (ev) => {
+    const px = ev.clientX - svg.getBoundingClientRect().left;
+    let best = 0;
+    pts.forEach((_, i) => { if (Math.abs(x(i) - px) < Math.abs(x(best) - px)) best = i; });
+    const cx = x(best);
+    cross.setAttribute('x1', cx); cross.setAttribute('x2', cx); cross.setAttribute('visibility', 'visible');
+    cdot.setAttribute('cx', cx); cdot.setAttribute('cy', y(pts[best].y)); cdot.setAttribute('visibility', 'visible');
+    tip.innerHTML = `<b>${esc(pts[best].text)}</b>${fmtDate(pts[best].date)}`;
+    tip.hidden = false;
+    tip.style.left = `${Math.min(Math.max(cx, 60), W - 60)}px`;
+  };
+  const hide = () => { tip.hidden = true; cross.setAttribute('visibility', 'hidden'); cdot.setAttribute('visibility', 'hidden'); };
+  const hit = el.querySelector('#hit');
+  hit.addEventListener('pointerdown', show);
+  hit.addEventListener('pointermove', show);
+  hit.addEventListener('pointerleave', hide);
+}
+
+function drawBarChart(el, bars, color) {
+  const W = Math.max(260, el.clientWidth);
+  const H = 190;
+  const m = { t: 14, r: 12, b: 26, l: 32 };
+  const iw = W - m.l - m.r;
+  const ih = H - m.t - m.b;
+  const ticks = niceTicks(0, Math.max(4, ...bars.map((b) => b.y)));
+  const top = ticks[ticks.length - 1];
+  const slot = iw / bars.length;
+  const bw = Math.min(28, slot * 0.6);
+  const y = (v) => m.t + ih - (v / top) * ih;
+  let g = '';
+  ticks.forEach((t, k) => {
+    g += `<line x1="${m.l}" x2="${W - m.r}" y1="${y(t)}" y2="${y(t)}" stroke="${k === 0 ? 'var(--axis)' : 'var(--grid)'}" stroke-width="1"/>`;
+    g += `<text x="${m.l - 8}" y="${y(t) + 4}" text-anchor="end">${t}</text>`;
+  });
+  bars.forEach((b, i) => {
+    const cx = m.l + slot * i + slot / 2;
+    const x0 = cx - bw / 2;
+    const yb = y(0);
+    if (b.y > 0) {
+      // Barra com cantos de 4px arredondados só em cima, apoiada na base
+      const yt = y(b.y);
+      const r = Math.min(4, (yb - yt) / 2, bw / 2);
+      g += `<path d="M${x0},${yb} V${yt + r} Q${x0},${yt} ${x0 + r},${yt} H${x0 + bw - r} Q${x0 + bw},${yt} ${x0 + bw},${yt + r} V${yb} Z" fill="${color}"/>`;
+    }
+    g += `<text x="${cx}" y="${H - 6}" text-anchor="middle">${b.label}</text>`;
+    g += `<rect class="bar-hit" data-i="${i}" x="${m.l + slot * i}" y="0" width="${slot}" height="${H}" fill="transparent"/>`;
+  });
+  el.innerHTML = svgEl(W, H, g) + '<div class="chart-tip" hidden></div>';
+  const tip = el.querySelector('.chart-tip');
+  el.querySelectorAll('.bar-hit').forEach((r) => {
+    const showTip = () => {
+      const i = Number(r.dataset.i);
+      tip.innerHTML = `<b>${esc(bars[i].tip)}</b>${esc(bars[i].tipSub)}`;
+      tip.hidden = false;
+      tip.style.left = `${Math.min(Math.max(m.l + slot * i + slot / 2, 60), W - 60)}px`;
+    };
+    r.addEventListener('pointerenter', showTip);
+    r.addEventListener('pointerdown', showTip);
+  });
+  el.querySelector('svg').addEventListener('pointerleave', () => { tip.hidden = true; });
+}
+
+/* ---------- Configurações ---------- */
+function renderSettings() {
+  setHeader('Configurações', true);
+  const st = Sheets.status();
+  const pending = state.history.filter((h) => !h.synced).length;
+  let google;
+  if (!st.configured) {
+    google = `<p class="muted">A conexão com o Google ainda não foi configurada. Preencha as chaves no arquivo
+      <b>config.js</b> (o passo a passo está no LEIA-ME).</p>`;
+  } else if (!st.spreadsheet) {
+    google = `<p class="muted">Guarde seus treinos e seu histórico numa planilha do seu Google Drive.</p>
+      <button class="btn btn-primary" data-action="g-create">Criar minha planilha</button>
+      <button class="btn" data-action="g-pick">Escolher planilha existente</button>`;
+  } else {
+    google = `<p class="status"><span class="dot ${st.connected ? 'on' : ''}"></span>${esc(st.spreadsheet.name)}</p>
+      <p class="muted">Envia o que você registrou e traz o que mudou na planilha. Acontece sozinho ao abrir o app
+        e ao finalizar um treino.${pending ? ` <b>${pending} registros aguardando envio.</b>` : ''}</p>
+      <button class="btn btn-primary" data-action="sync">Sincronizar</button>
+      <a class="btn" style="display:inline-flex;align-items:center;text-decoration:none"
+         href="https://docs.google.com/spreadsheets/d/${encodeURIComponent(st.spreadsheet.id)}" target="_blank" rel="noopener">Abrir planilha</a>
+      <button class="btn btn-ghost" data-action="g-disconnect">Desconectar</button>`;
+  }
+  view.innerHTML = `
+    <section class="panel"><h2>Google Planilhas</h2>${google}</section>
+    <section class="panel"><h2>Descanso</h2>
+      <label class="muted">Segundos entre séries
+        <input id="restInput" class="text-input short" type="number" inputmode="numeric" min="10" max="600" value="${restSeconds()}" style="display:block;margin-top:6px">
+      </label></section>
+    <section class="panel"><h2>Backup</h2>
+      <p class="muted">Salve uma cópia dos seus dados num arquivo, ou restaure de um.</p>
+      <button class="btn" data-action="export">Exportar backup</button>
+      <button class="btn" data-action="import">Importar backup</button>
+      <input id="importFile" type="file" accept="application/json,.json" hidden></section>`;
+
+  $('#restInput').addEventListener('change', (e) => {
+    const v = Math.min(600, Math.max(10, parseInt(e.target.value, 10) || 60));
+    store.set('restSeconds', v);
+    e.target.value = v;
+    toast(`Descanso: ${v} segundos`);
+  });
+  $('#importFile').addEventListener('change', importBackup);
+}
+
+function exportBackup() {
+  const data = { app: 'treino', version: 2, exportedAt: new Date().toISOString(), workouts: state.workouts, history: state.history };
+  const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `treino-backup-${today()}.json`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
+async function importBackup(e) {
+  const file = e.target.files[0];
+  if (!file) return;
+  try {
+    const data = JSON.parse(await file.text());
+    if (!Array.isArray(data.workouts) || !Array.isArray(data.history)) throw new Error('formato');
+    if (!confirm(`Substituir seus dados pelo backup (${data.history.length} registros)?`)) return;
+    state.workouts = data.workouts.map(normalizeWorkout);
+    state.history = data.history;
+    save('history');
+    markWorkoutsChanged();
+    toast('Backup restaurado');
+    render();
+  } catch {
+    toast('Arquivo de backup inválido');
+  }
+}
+
+/* =====================================================================
+   8. AÇÕES (um único "ouvinte" de cliques para a tela toda)
+   ===================================================================== */
+async function runGoogle(task, okMsg) {
+  try {
+    await task();
+    if (okMsg) toast(okMsg);
+  } catch (err) {
+    console.warn(err);
+    toast(err.message === 'needs-login' ? 'Login com o Google cancelado' : `Erro: ${err.message}`);
+  }
+  render();
+}
+
+function bump(input, delta, min = 0) {
+  input.value = Math.max(min, (parseInt(input.value, 10) || 0) + delta);
+  input.dispatchEvent(new Event('change'));
+}
+
+view.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-action]');
+  if (!b) return;
+  const i = Number(b.dataset.i);
+  const s = state.session;
+  switch (b.dataset.action) {
+    case 'resume': go('#/treino'); break;
+    case 'start': {
+      const w = state.workouts[i];
+      if (w.type === 'presenca') { go(`#/registrar/${i}`); break; }
+      const busy = s && (s.type === 'amrap' ? s.startedAt : doneCount(s));
+      if (busy && !confirm(`Você tem um ${s.workout} em andamento. Descartar e começar ${w.name}?`)) return;
+      stopTimer(); cancelBeeps();
+      startSession(w);
+      go('#/treino');
+      break;
+    }
+    case 'set': openSheet(Number(b.dataset.e), Number(b.dataset.s)); break;
+    case 'finish': finishWorkout(); break;
+    case 'discard':
+      if (confirm('Descartar este treino? O que foi anotado hoje será perdido.')) {
+        state.session = null; save('session'); stopTimer(); cancelBeeps(); go('#/');
+      }
+      break;
+    case 'amrap-start': startAmrap(); break;
+    case 'amrap-plus': s.rounds += 1; save('session'); navigator.vibrate?.(40); render(); break;
+    case 'amrap-minus': s.rounds = Math.max(0, s.rounds - 1); save('session'); render(); break;
+    case 'amrap-extra': bump($('#amrapExtra'), Number(b.dataset.d)); break;
+    case 'amrap-finish': $('#amrapExtra')?.dispatchEvent(new Event('change')); finishAmrap(); break;
+    case 'p-min': bump($('#pMin'), Number(b.dataset.d)); break;
+    case 'p-save': savePresence(i); break;
+    case 'edit': go(`#/editar/${i}`); break;
+    case 'new': go('#/novo'); break;
+    case 'edit-current': go(`#/editar/${state.workouts.findIndex((w) => w.name === s.workout)}`); break;
+    case 'delete': {
+      const w = state.workouts[i];
+      if (!confirm(`Excluir o treino ${w.name}? O histórico dele continua salvo.`)) return;
+      state.workouts.splice(i, 1);
+      if (s && s.workout === w.name) { state.session = null; save('session'); }
+      markWorkoutsChanged();
+      toast('Treino excluído');
+      go('#/treinos');
+      break;
+    }
+    case 'month': {
+      const d = new Date(ui.month.y, ui.month.m + Number(b.dataset.d), 1);
+      ui.month = { y: d.getFullYear(), m: d.getMonth() };
+      ui.day = null;
+      render();
+      break;
+    }
+    case 'day': ui.day = ui.day === b.dataset.date ? null : b.dataset.date; render(); break;
+    case 'chart-w': ui.chartWorkout = b.dataset.name; renderEvolution(getSessions()); break;
+    case 'sync': syncNow('manual'); break;
+    case 'g-create':
+      runGoogle(async () => {
+        await Sheets.createSpreadsheet(state.workouts);
+        state.workoutsDirty = false; save('workoutsDirty');
+        await syncNow(true);
+      }, 'Planilha criada no seu Drive');
+      break;
+    case 'g-pick':
+      runGoogle(async () => {
+        const picked = await Sheets.pickSpreadsheet();
+        if (!picked) return;
+        await Sheets.useSpreadsheet(picked);
+        state.workoutsDirty = false; save('workoutsDirty'); // os treinos da planilha escolhida prevalecem
+        await syncNow(true);
+      }, null);
+      break;
+    case 'g-disconnect':
+      if (confirm('Desconectar a planilha? Seus dados continuam no celular e na planilha.')) { Sheets.disconnect(); render(); }
+      break;
+    case 'export': exportBackup(); break;
+    case 'import': $('#importFile').click(); break;
+    default: break;
+  }
+});
+
+/* =====================================================================
+   9. ROTAS (o que vem depois do # na URL decide a tela)
+   ===================================================================== */
+let navCount = 0;
+function route() {
+  const [name, arg] = location.hash.replace(/^#\/?/, '').split('/');
+  return { name: name || 'home', arg };
+}
+function go(hash) { if (location.hash === hash || (hash === '#/' && !location.hash)) render(); else location.hash = hash; }
+function goBack() {
+  const r = route().name;
+  if (r === 'editar' || r === 'novo') go('#/treinos');
+  else if (navCount > 0) history.back();
+  else go('#/');
+}
+
+function render() {
+  const r = route();
+  keepAwake(r.name === 'treino');
+  if (r.name === 'treino') renderSession();
+  else if (r.name === 'registrar') renderPresence(Number(r.arg));
+  else if (r.name === 'treinos') renderWorkoutList();
+  else if (r.name === 'editar') renderEditForm(Number(r.arg));
+  else if (r.name === 'novo') renderEditForm(null);
+  else if (r.name === 'historico') renderHistory();
+  else if (r.name === 'config') renderSettings();
+  else renderHome();
+}
+
+window.addEventListener('hashchange', () => { navCount++; render(); window.scrollTo(0, 0); });
+$('#btnBack').addEventListener('click', goBack);
+$('#btnSettings').addEventListener('click', () => go('#/config'));
+$('#btnAdd').addEventListener('click', () => go('#/novo'));
+let resizeTimer;
+window.addEventListener('resize', () => {
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(() => { if (route().name === 'historico') renderEvolution(getSessions()); }, 200);
+});
+
+/* =====================================================================
+   10. INÍCIO
+   ===================================================================== */
+render();
+
+// Sincroniza sozinho ao abrir (sem abrir janela de login) e quando a internet volta
+Sheets.init().then(() => { if (Sheets.status().connected) syncNow(false); }).catch(() => {});
+window.addEventListener('online', () => syncNow(false));
+
+if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
+  navigator.serviceWorker.register('sw.js').catch(() => {});
+}
