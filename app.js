@@ -33,12 +33,30 @@ const fmtKm = (km) => (Math.round(km * 100) / 100).toLocaleString('pt-BR');
 function parseDuration(text) {
   const parts = String(text).trim().split(':').map((p) => Number(p));
   if (!parts.length || parts.some((p) => !Number.isFinite(p) || p < 0)) return null;
+  // Minutos e segundos depois do primeiro ":" precisam ser menores que 60 (ex.: "25:90" é inválido)
+  if (parts.slice(1).some((p) => p >= 60)) return null;
   if (parts.length === 1) return parts[0] * 60;
   if (parts.length === 2) return parts[0] * 60 + parts[1];
   if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
   return null;
 }
 const parseNum = (v) => { const n = parseFloat(String(v).replace(',', '.')); return Number.isFinite(n) ? n : null; };
+// Número para mostrar num campo de texto: 22.5 → "22,5"
+const toField = (n) => (n === null || n === undefined || n === '' ? '' : String(Math.round(n * 100) / 100).replace('.', ','));
+// Mantém só dígitos e uma vírgula (o teclado pode mandar "." ou ",")
+const cleanDecimal = (v) => String(v).replace('.', ',').replace(/[^\d,]/g, '').replace(/,(?=.*,)/g, '');
+
+/*
+  Máscara de tempo: você digita só números e os ":" entram sozinhos, da direita para a esquerda.
+  "5" → "0:05" · "255" → "2:55" · "2550" → "25:50" · "12550" → "1:25:50"
+*/
+function maskDuration(v) {
+  const d = String(v).replace(/\D/g, '').replace(/^0+/, '').slice(0, 6);
+  if (!d) return '';
+  if (d.length <= 2) return `0:${d.padStart(2, '0')}`;
+  if (d.length <= 4) return `${d.slice(0, -2)}:${d.slice(-2)}`;
+  return `${d.slice(0, -4)}:${d.slice(-4, -2)}:${d.slice(-2)}`;
+}
 
 // localStorage pode falhar (aba anônima, armazenamento cheio), então sempre com try/catch
 const store = {
@@ -77,16 +95,34 @@ const icon = (type) => `<svg class="ico" viewBox="0 0 24 24" aria-hidden="true">
 const DAY_SHORT = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
 const MONTHS = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
 
+/*
+  Cada exercício tem um "mode" (modo):
+  - reps: séries × repetições fixas (ex.: 4×12), com carga opcional
+  - max:  o máximo de repetições que conseguir em cada série (reps = null)
+  - time: séries por tempo (reps = segundos, ex.: 30), com cronômetro
+*/
+const MAX = (name, sets = 3) => ({ name, sets, reps: null, mode: 'max' });
+const TIME = (name, sets, sec) => ({ name, sets, reps: sec, mode: 'time' });
+const REPS = (name, sets, reps) => ({ name, sets, reps, mode: 'reps' });
+const PLAN_V4 = {
+  Pull: [MAX('Barra fixa'), REPS('Puxada frontal', 4, 12), REPS('Pull down', 4, 12), REPS('Bíceps barra W', 3, 12),
+    REPS('Bíceps martelo', 3, 12), REPS('Elevação lateral', 3, 12), MAX('Abdominal supra')],
+  Legs: [MAX('Barra fixa'), REPS('Smith', 4, 12), REPS('Leg press 45°', 4, 12), REPS('Cadeira extensora', 3, 12),
+    REPS('Cadeira flexora', 3, 12), REPS('Gêmeos em pé', 3, 15), REPS('Elevação frontal', 3, 12), MAX('Abdominal infra')],
+};
+
 const DEFAULT_WORKOUTS = [
   { name: 'Push', type: 'musculacao', color: PALETTE[0], exercises: [
-    { name: 'Bíceps inclinado', sets: 4, reps: 12 },
-    { name: 'Voador máquina', sets: 4, reps: 12 },
-    { name: 'Tríceps corda', sets: 3, reps: 12 },
-    { name: 'Tríceps testa na polia', sets: 3, reps: 12 },
-    { name: 'Desenvolvimento', sets: 3, reps: 12 },
+    MAX('Barra fixa'),
+    REPS('Supino inclinado', 4, 12),
+    REPS('Voador máquina', 4, 12),
+    REPS('Tríceps corda', 3, 12),
+    REPS('Tríceps testa na polia', 3, 12),
+    REPS('Desenvolvimento', 3, 12),
+    TIME('Twist russo', 3, 30),
   ] },
-  { name: 'Pull', type: 'musculacao', color: PALETTE[1], exercises: [] },
-  { name: 'Legs', type: 'musculacao', color: PALETTE[2], exercises: [] },
+  { name: 'Pull', type: 'musculacao', color: PALETTE[1], exercises: PLAN_V4.Pull },
+  { name: 'Legs', type: 'musculacao', color: PALETTE[2], exercises: PLAN_V4.Legs },
   { name: 'Jiu-Jitsu', type: 'presenca', color: PALETTE[3], days: [2, 4], minutes: 60, exercises: [] },
   { name: 'Cindy', type: 'amrap', color: PALETTE[4], minutes: 20, exercises: [
     { name: 'Flexões', sets: 1, reps: 15 },
@@ -105,11 +141,17 @@ function normalizeWorkout(w, i) {
     color: /^#[0-9a-f]{6}$/i.test(w.color || '') ? w.color : PALETTE[i % PALETTE.length],
     days: Array.isArray(w.days) ? w.days.map(Number).filter((d) => d >= 0 && d <= 6) : [],
     minutes: Number(w.minutes) > 0 ? Number(w.minutes) : (type === 'amrap' ? 20 : type === 'presenca' ? 60 : null),
-    exercises: (w.exercises || []).filter((e) => e && e.name).map((e) => ({
-      name: String(e.name), sets: type === 'amrap' ? 1 : (Number(e.sets) || 3), reps: Number(e.reps) || 10,
-    })),
+    exercises: (w.exercises || []).filter((e) => e && e.name).map((e) => {
+      const mode = type === 'musculacao' && (e.mode === 'max' || e.mode === 'time') ? e.mode : 'reps';
+      return {
+        name: String(e.name), sets: type === 'amrap' ? 1 : (Number(e.sets) || 3), mode,
+        reps: mode === 'max' ? null : (Number(e.reps) || (mode === 'time' ? 30 : 10)),
+      };
+    }),
   };
 }
+// Como a meta aparece: "12", "máx" ou "30s"
+const exTarget = (e) => (e.mode === 'max' ? 'máx' : e.mode === 'time' ? `${e.reps}s` : String(e.reps));
 
 const state = {
   workouts: (store.get('workouts', null) || DEFAULT_WORKOUTS).map(normalizeWorkout),
@@ -124,9 +166,10 @@ const save = (key) => store.set(key, state[key]);
 
 /*
   Migrações: cada versão nova adiciona o que faltar, uma vez só.
-  v2 trouxe Jiu-Jitsu e Cindy; v3 trouxe a Corrida.
+  v2 trouxe Jiu-Jitsu e Cindy; v3 trouxe a Corrida;
+  v4 atualizou Push, Pull e Legs (barra fixa, supino inclinado, twist russo e as listas novas).
 */
-const SCHEMA = 3;
+const SCHEMA = 4;
 const schema = store.get('schema', 1);
 if (schema < SCHEMA) {
   const addMissing = (names) => names.forEach((n) => {
@@ -135,6 +178,22 @@ if (schema < SCHEMA) {
   });
   if (schema < 2) addMissing(['Jiu-Jitsu', 'Cindy']);
   if (schema < 3) addMissing(['Corrida']);
+  if (schema < 4) {
+    addMissing(['Push', 'Pull', 'Legs']);
+    const find = (n) => state.workouts.find((w) => w.name.toLowerCase() === n.toLowerCase());
+    const push = find('Push');
+    if (push) {
+      const has = (n) => push.exercises.some((e) => e.name.toLowerCase() === n.toLowerCase());
+      // "Bíceps inclinado" era um engano: o certo é supino inclinado (histórico local também)
+      push.exercises.forEach((e) => { if (/^b[ií]ceps inclinado$/i.test(e.name)) e.name = 'Supino inclinado'; });
+      state.history.forEach((h) => { if (h.workout === push.name && /^b[ií]ceps inclinado$/i.test(h.exercise)) h.exercise = 'Supino inclinado'; });
+      if (!has('Barra fixa')) push.exercises.unshift(MAX('Barra fixa'));
+      if (!has('Twist russo')) push.exercises.push(TIME('Twist russo', 3, 30));
+    }
+    Object.entries(PLAN_V4).forEach(([n, list]) => { const w = find(n); if (w) w.exercises = list.map((e) => ({ ...e })); });
+    state.workouts = state.workouts.map(normalizeWorkout);
+    save('history');
+  }
   if (state.session && !state.session.type) state.session.type = 'musculacao';
   state.workoutsDirty = true;
   save('workouts'); save('workoutsDirty'); save('session');
@@ -178,7 +237,14 @@ function amrapResult(s) {
   const e = s.rows.find((x) => x.exercise === 'Reps extras');
   return { rounds: r ? r.reps : 0, extra: e ? e.reps : 0 };
 }
+// Volume = repetições × carga. Exercícios sem carga (barra fixa, abdominal) e por tempo somam zero aqui:
+// eles têm um gráfico próprio por exercício.
 const sessionVolume = (s) => s.rows.reduce((a, r) => a + (r.reps || 0) * (Number(r.weight) || 0), 0);
+// Texto curto de uma série feita: "12×20" (reps × kg), "12" ou "30s" (com carga: "30s×5")
+const fmtSetShort = (p) => {
+  const base = p.seconds !== null && p.seconds !== undefined ? `${p.seconds}s` : String(p.reps ?? '');
+  return hasWeight(p.weight) ? `${base}×${fmtNum(p.weight)}` : base;
+};
 // Dados de uma corrida salva: distância, tempo e ritmo
 function runResult(s) {
   const r = s.rows[0];
@@ -267,7 +333,7 @@ function rebuildSession(w) {
 }
 
 function addHistory(entries) {
-  state.history.push(...entries.map((e) => ({ minutes: null, note: '', weight: null, distance: null, synced: false, ...e })));
+  state.history.push(...entries.map((e) => ({ minutes: null, note: '', weight: null, distance: null, seconds: null, synced: false, ...e })));
   state.history.sort((a, b) => (a.date + a.id).localeCompare(b.date + b.id));
   save('history');
 }
@@ -287,7 +353,7 @@ function finishWorkout() {
   const s = state.session;
   const entries = [];
   s.exercises.forEach((ex, ei) => s.sets[ei].forEach((v, si) => {
-    if (v) entries.push({ id: `${s.id}-${ei}-${si}`, sessionId: s.id, date: s.date, workout: s.workout, exercise: ex.name, set: si + 1, reps: v.reps, weight: v.weight });
+    if (v) entries.push({ id: `${s.id}-${ei}-${si}`, sessionId: s.id, date: s.date, workout: s.workout, exercise: ex.name, set: si + 1, reps: v.reps ?? null, weight: v.weight, seconds: v.seconds ?? null });
   }));
   addHistory(entries);
   endSession('Treino salvo! 💪');
@@ -307,7 +373,7 @@ function finishRun() {
   const km = parseNum($('#rDist').value);
   const sec = parseDuration($('#rTime').value);
   if (!km || km <= 0) { toast('Informe a distância em km'); return; }
-  if (!sec) { toast('Informe o tempo, ex.: 25:30'); return; }
+  if (!sec) { toast('Confira o tempo (ex.: 25:30; segundos até 59)'); return; }
   const d = $('#rDate').value;
   const date = /^\d{4}-\d{2}-\d{2}$/.test(d) && d <= today() ? d : today();
   addHistory([{
@@ -404,7 +470,7 @@ function scheduleBeep(when, freq, duration) {
   osc.connect(gain).connect(audioCtx.destination);
   osc.start(when);
   osc.stop(when + duration + 0.05);
-  T.oscillators.push(osc);
+  T.oscillators.push({ osc, when });
 }
 
 // Agenda no relógio de áudio: bipes curtos a 3, 2 e 1 segundo do fim e um longo no zero
@@ -416,8 +482,10 @@ function scheduleCountdown(remainingSec, longBeep = 0.6) {
   if (remainingSec > 0) scheduleBeep(now + remainingSec, 1320, longBeep);
 }
 
+// Cancela os bipes que ainda não tocaram; um bipe que já começou termina normalmente (dura < 1,5 s)
 function cancelBeeps() {
-  T.oscillators.forEach((o) => { try { o.stop(); } catch { /* já parou */ } });
+  const now = audioCtx ? audioCtx.currentTime : Infinity;
+  T.oscillators.forEach(({ osc, when }) => { if (when > now) { try { osc.stop(); } catch { /* já parou */ } } });
   T.oscillators = [];
 }
 
@@ -570,36 +638,98 @@ function openSheet(ei, si) {
   const last = lastByExercise()[ex.name];
   const lastSet = last && (last.sets.find((p) => p.set === si + 1) || last.sets[last.sets.length - 1]);
 
-  editing = { ei, si, isNew: !cur };
+  const mode = ex.mode || 'reps';
+  editing = { ei, si, isNew: !cur, mode };
+  stopWork();
   $('#sheetEx').textContent = ex.name;
-  $('#sheetSet').textContent = `Série ${si + 1} de ${ex.sets} · meta ${ex.reps} reps`
-    + (lastSet ? ` · última vez ${lastSet.reps}${hasWeight(lastSet.weight) ? ` × ${fmtKg(lastSet.weight)}` : ''}` : '');
-  $('#inReps').value = cur ? cur.reps : ex.reps;
+  const goal = mode === 'max' ? 'máximo de repetições' : mode === 'time' ? `meta ${ex.reps} segundos` : `meta ${ex.reps} reps`;
+  $('#sheetSet').textContent = `Série ${si + 1} de ${ex.sets} · ${goal}`
+    + (lastSet ? ` · última vez ${fmtSetShort(lastSet)}${hasWeight(lastSet.weight) ? ' kg' : ''}` : '');
+  // O mesmo campo serve para repetições ou segundos; muda só o rótulo e o passo do −/+
+  $('#repsLabel').textContent = mode === 'time' ? 'Segundos' : mode === 'max' ? 'Repetições (máximo)' : 'Repetições';
+  document.querySelectorAll('[data-step="reps"]').forEach((b) => { b.dataset.delta = (b.dataset.delta < 0 ? -1 : 1) * (mode === 'time' ? 5 : 1); });
+  const lastVal = lastSet && (mode === 'time' ? lastSet.seconds : lastSet.reps);
+  if (mode === 'time') $('#inReps').value = cur ? cur.seconds ?? '' : ex.reps;
+  // Máximo: começa no que você fez na última vez (fica mais rápido ajustar no −/+)
+  else if (mode === 'max') $('#inReps').value = cur ? cur.reps : (lastVal ?? '');
+  else $('#inReps').value = cur ? cur.reps : ex.reps;
+  $('#workBtn').hidden = mode !== 'time';
+  if (mode === 'time') $('#workBtn').textContent = `▶ Cronometrar ${ex.reps}s`;
   // Carga: o que já está anotado > a série anterior de hoje > a última vez
   const weight = cur ? cur.weight : (prevInSession ? prevInSession.weight : (lastSet ? lastSet.weight : ''));
-  $('#inWeight').value = weight ?? '';
+  $('#inWeight').value = toField(weight);
   $('#sheetClear').hidden = !cur;
   $('#sheetSave').textContent = cur ? 'Salvar' : 'Salvar e descansar';
   $('#sheet').hidden = false;
 }
 
-function closeSheet() { $('#sheet').hidden = true; editing = null; }
+function closeSheet() { stopWork(); $('#sheet').hidden = true; editing = null; }
+
+/*
+  Cronômetro da série por tempo: conta para baixo com os mesmos bipes do descanso.
+  Ao zerar, salva a série sozinho e já começa o descanso.
+  Tocar de novo antes do fim para e anota os segundos que você aguentou.
+*/
+const W = { end: 0, start: 0, target: 0, interval: null };
+function startWork() {
+  const ex = state.session.exercises[editing.ei];
+  ensureAudio();
+  stopTimer(); // se o descanso ainda estava correndo, para
+  W.target = ex.reps;
+  W.start = Date.now();
+  W.end = W.start + W.target * 1000;
+  scheduleCountdown(W.target);
+  if (audioCtx) scheduleBeep(audioCtx.currentTime + 0.05, 660, 0.25); // bipe de largada
+  W.interval = setInterval(tickWork, 200);
+  tickWork();
+}
+function tickWork() {
+  const ms = W.end - Date.now();
+  const btn = $('#workBtn');
+  if (ms > 0) {
+    btn.textContent = `■ ${fmtClock(Math.ceil(ms / 1000))} · tocar para parar`;
+    btn.classList.add('running');
+    return;
+  }
+  stopWork(false);
+  navigator.vibrate?.([300, 100, 300]);
+  $('#inReps').value = W.target;
+  $('#sheetForm').requestSubmit(); // salva e inicia o descanso
+}
+function stopWork(cancelSound = true) {
+  if (!W.interval) return;
+  clearInterval(W.interval);
+  W.interval = null;
+  if (cancelSound) cancelBeeps();
+  $('#workBtn').classList.remove('running');
+}
+$('#workBtn').addEventListener('click', () => {
+  if (!W.interval) { startWork(); return; }
+  // Parou antes: anota quanto tempo aguentou
+  const held = Math.round((Date.now() - W.start) / 1000);
+  stopWork();
+  $('#inReps').value = held;
+  $('#workBtn').textContent = `▶ Cronometrar ${W.target}s`;
+});
 
 document.querySelectorAll('[data-step]').forEach((btn) => btn.addEventListener('click', () => {
   const input = btn.dataset.step === 'reps' ? $('#inReps') : $('#inWeight');
-  const next = Math.max(0, (parseFloat(String(input.value).replace(',', '.')) || 0) + Number(btn.dataset.delta));
-  input.value = next;
+  const next = Math.max(0, (parseNum(input.value) || 0) + Number(btn.dataset.delta));
+  input.value = btn.dataset.step === 'reps' ? next : toField(next);
 }));
+// Carga: aceita vírgula ou ponto e mostra sempre com vírgula
+$('#inWeight').addEventListener('input', (e) => { e.target.value = cleanDecimal(e.target.value); });
 
 $('#sheetForm').addEventListener('submit', (e) => {
   e.preventDefault();
   if (!editing) return;
   ensureAudio(); // este toque libera o som do timer
-  const reps = parseInt($('#inReps').value, 10);
-  if (!Number.isFinite(reps) || reps < 0) { toast('Informe as repetições'); return; }
-  const w = parseFloat(String($('#inWeight').value).replace(',', '.'));
-  const { ei, si, isNew } = editing;
-  state.session.sets[ei][si] = { reps, weight: Number.isFinite(w) ? w : null };
+  const n = parseInt($('#inReps').value, 10);
+  const { ei, si, isNew, mode } = editing;
+  if (!Number.isFinite(n) || n < 0) { toast(mode === 'time' ? 'Informe os segundos' : 'Informe as repetições'); return; }
+  stopWork();
+  const w = parseNum($('#inWeight').value);
+  state.session.sets[ei][si] = mode === 'time' ? { reps: null, seconds: n, weight: w } : { reps: n, weight: w };
   save('session');
   closeSheet();
   render();
@@ -755,16 +885,17 @@ function renderStrength(s) {
     const sets = s.sets[ei];
     const prev = last[ex.name];
     const prevTxt = prev
-      ? `Última vez (${fmtDate(prev.date)}): ${prev.sets.map((p) => (hasWeight(p.weight) ? `${p.reps}×${fmtNum(p.weight)}` : p.reps)).join(' · ')}${prev.sets.some((p) => hasWeight(p.weight)) ? ' kg' : ''}`
+      ? `Última vez (${fmtDate(prev.date)}): ${prev.sets.map(fmtSetShort).join(' · ')}${prev.sets.some((p) => hasWeight(p.weight)) ? ' kg' : ''}`
       : 'Primeira vez neste exercício';
     html += `<section class="exercise ${sets.every(Boolean) ? 'complete' : ''}">
       <div class="exercise-head"><h3>${esc(ex.name)}</h3>
-        <span class="count-tag">${sets.filter(Boolean).length}/${ex.sets} · ${ex.sets}×${ex.reps}</span></div>
+        <span class="count-tag">${sets.filter(Boolean).length}/${ex.sets} · ${ex.sets}×${exTarget(ex)}</span></div>
       <div class="last muted">${esc(prevTxt)}</div>
       <div class="sets">${sets.map((v, si) => {
         const isNext = nxt && nxt[0] === ei && nxt[1] === si;
+        const main = v ? (v.seconds !== null && v.seconds !== undefined ? `${v.seconds}s` : v.reps) : exTarget(ex);
         return `<button class="set ${v ? 'done' : 'todo'} ${isNext ? 'next' : ''}" data-action="set" data-e="${ei}" data-s="${si}" aria-label="Série ${si + 1}">
-          <span class="reps">${v ? v.reps : ex.reps}</span>
+          <span class="reps">${esc(main)}</span>
           <span class="kg">${v ? (esc(fmtKg(v.weight)) || '—') : `S${si + 1}`}</span></button>`;
       }).join('')}</div></section>`;
   });
@@ -827,11 +958,11 @@ function renderRun(s) {
       <label class="form-label" for="rDist">Distância (km)</label>
       <div class="stepper">
         <button type="button" data-action="r-dist" data-d="-0.5">−</button>
-        <input id="rDist" type="number" inputmode="decimal" step="0.01" min="0" placeholder="5">
+        <input id="rDist" type="text" inputmode="decimal" autocomplete="off" maxlength="6" placeholder="5,0">
         <button type="button" data-action="r-dist" data-d="0.5">+</button>
       </div>
-      <label class="form-label" for="rTime">Tempo (mm:ss ou h:mm:ss)</label>
-      <input id="rTime" class="text-input" inputmode="numeric" placeholder="25:30" value="${elapsed >= 1 ? fmtDuration(elapsed) : ''}">
+      <label class="form-label" for="rTime">Tempo (digite só os números)</label>
+      <input id="rTime" class="text-input" type="text" inputmode="numeric" autocomplete="off" placeholder="25:30" value="${elapsed >= 1 ? fmtDuration(elapsed) : ''}">
       <div class="pace-preview"><span class="muted">Ritmo médio</span><b id="rPace">—</b></div>
       <label class="form-label" for="rDate">Data</label>
       <input id="rDate" class="text-input" type="date" value="${s.date}" max="${today()}">
@@ -848,8 +979,9 @@ function renderRun(s) {
       const sec = parseDuration($('#rTime').value);
       $('#rPace').textContent = km > 0 && sec > 0 ? `${fmtPace(sec / km)} /km` : '—';
     };
-    $('#rDist').addEventListener('input', updatePace);
-    $('#rTime').addEventListener('input', updatePace);
+    $('#rDist').addEventListener('input', (e) => { e.target.value = cleanDecimal(e.target.value); updatePace(); });
+    $('#rTime').addEventListener('input', (e) => { e.target.value = maskDuration(e.target.value); updatePace(); });
+    updatePace();
     return;
   }
 
@@ -924,8 +1056,8 @@ const TYPE_FORM = {
   musculacao: {
     hint: 'Séries, repetições e carga, com timer de descanso entre as séries.',
     minutes: null,
-    exLabel: 'Exercícios (um por linha: Nome; séries x repetições)',
-    placeholder: 'Supino reto; 4x12\nCrucifixo; 3x12',
+    exLabel: 'Exercícios (um por linha: Nome; séries x repetições). Use "máx" para o máximo que der e "30s" para tempo.',
+    placeholder: 'Barra fixa; 3xmáx\nSupino reto; 4x12\nPrancha; 3x45s',
   },
   amrap: {
     hint: 'Cronômetro regressivo: faça o máximo de rodadas no tempo e conte cada uma.',
@@ -956,7 +1088,7 @@ function renderEditForm(i) {
   if (!w) { go('#/treinos'); return; }
   if (isNew) w.name = '';
   setHeader(isNew ? 'Novo treino' : `Editar ${w.name}`, true);
-  const exText = w.exercises.map((e) => (w.type === 'amrap' ? `${e.name}; ${e.reps}` : `${e.name}; ${e.sets}x${e.reps}`)).join('\n');
+  const exText = w.exercises.map((e) => (w.type === 'amrap' ? `${e.name}; ${e.reps}` : `${e.name}; ${e.sets}x${exTarget(e)}`)).join('\n');
   view.innerHTML = `
     <form id="wForm" autocomplete="off" novalidate>
       <label class="form-label" for="wName">Nome</label>
@@ -1017,9 +1149,14 @@ function parseExercises(text, type) {
       else if (b) exercises.push({ name: b[2].trim(), sets: 1, reps: +b[1] });
       else errors.push(`linha ${n + 1} ("${line}")`);
     } else {
-      const m = line.match(/^(.+?)\s*[;,]\s*(\d+)\s*[xX×]\s*(\d+)$/);
-      if (m) exercises.push({ name: m[1].trim(), sets: Math.min(+m[2], 20), reps: +m[3] });
-      else errors.push(`linha ${n + 1} ("${line}")`);
+      // "Nome; 4x12" · "Nome; 3xmáx" (ou "3x max") · "Nome; 3x30s" (ou "3x30 seg")
+      const m = line.match(/^(.+?)\s*[;,]\s*(\d+)\s*[xX×]\s*(\d+\s*(?:s|seg|segundos?)?|m[aá]x(?:imo)?)$/i);
+      if (!m) { errors.push(`linha ${n + 1} ("${line}")`); return; }
+      const t = m[3].toLowerCase();
+      const base = { name: m[1].trim(), sets: Math.min(+m[2], 20) };
+      if (/^m/.test(t)) exercises.push({ ...base, mode: 'max', reps: null });
+      else if (/\D/.test(t)) exercises.push({ ...base, mode: 'time', reps: parseInt(t, 10) });
+      else exercises.push({ ...base, mode: 'reps', reps: +t });
     }
   });
   return { exercises, errors };
@@ -1038,7 +1175,7 @@ function saveWorkoutForm(form, i) {
   if (type === 'musculacao' || type === 'amrap') {
     const parsed = parseExercises(fd.get('exercises') || '', type);
     if (parsed.errors.length) {
-      return fail(`Não entendi a ${parsed.errors.join(', ')}. Use ${type === 'amrap' ? '"Nome; 15"' : '"Nome; 4x12"'}.`);
+      return fail(`Não entendi a ${parsed.errors.join(', ')}. Use ${type === 'amrap' ? '"Nome; 15"' : '"Nome; 4x12", "Nome; 3xmáx" ou "Nome; 3x30s"'}.`);
     }
     exercises = parsed.exercises;
   }
@@ -1206,23 +1343,61 @@ function renderEvolution(sessions) {
     draw = (el) => drawLineChart(el, pts, w.color, (v) => fmtNum(v));
   } else {
     const strength = mine.filter((s) => sessionKind(s) === 'musculacao');
-    const exNames = [...new Set(strength.flatMap((s) => s.rows.map((r) => r.exercise)))];
-    const anyWeight = strength.some((s) => s.rows.some((r) => hasWeight(r.weight)));
-    const valid = ['volume', 'reps', ...exNames.map((n) => `ex:${n}`)];
+    /*
+      Cada exercício ganha as medidas que fazem sentido para os dados dele:
+      - ex:  carga máxima (quando você anotou carga)
+      - rep: repetições da melhor série (barra fixa, abdominal: o "máximo que der")
+      - sec: tempo total somando as séries (twist russo, prancha)
+    */
+    const allRows = strength.flatMap((s) => s.rows);
+    const exNames = [...new Set(allRows.map((r) => r.exercise))];
+    const exOptions = exNames.flatMap((n) => {
+      const rs = allRows.filter((r) => r.exercise === n);
+      const timed = rs.some((r) => r.seconds !== null && r.seconds !== undefined);
+      const def = w.exercises.find((e) => e.name === n);
+      const opts = [];
+      if (rs.some((r) => hasWeight(r.weight))) opts.push([`ex:${n}`, `${n}: carga máxima`]);
+      if (timed) opts.push([`sec:${n}`, `${n}: tempo total`]);
+      else if ((def && def.mode === 'max') || !rs.some((r) => hasWeight(r.weight))) opts.push([`rep:${n}`, `${n}: melhor série (reps)`]);
+      return opts;
+    });
+    const anyWeight = allRows.some((r) => hasWeight(r.weight));
+    const valid = ['volume', 'reps', ...exOptions.map(([v]) => v)];
     if (!valid.includes(ui.chartMetric)) ui.chartMetric = anyWeight ? 'volume' : 'reps';
     controls = `<select class="select" id="chartMetric" data-key="chartMetric" aria-label="Medida do gráfico">
-      <option value="volume">Volume do treino (kg × reps)</option>
-      <option value="reps">Repetições totais</option>
-      ${exNames.map((n) => `<option value="ex:${esc(n)}">Carga máxima: ${esc(n)}</option>`).join('')}</select>`;
+      <optgroup label="Treino todo">
+        <option value="volume">Volume (kg × reps)</option>
+        <option value="reps">Repetições totais</option></optgroup>
+      ${exOptions.length ? `<optgroup label="Por exercício">${exOptions.map(([v, label]) => `<option value="${esc(v)}">${esc(label)}</option>`).join('')}</optgroup>` : ''}</select>`;
     let pts;
-    if (ui.chartMetric.startsWith('ex:')) {
-      const ex = ui.chartMetric.slice(3);
+    // "rep:Barra fixa" → kind "rep", ex "Barra fixa"
+    const cut = ui.chartMetric.indexOf(':');
+    const [kind, ex] = cut > 0 ? [ui.chartMetric.slice(0, cut), ui.chartMetric.slice(cut + 1)] : [ui.chartMetric, null];
+    if (kind === 'ex') {
       pts = strength.map((s) => {
         const ws = s.rows.filter((r) => r.exercise === ex && hasWeight(r.weight)).map((r) => Number(r.weight));
         return ws.length ? { date: s.date, y: Math.max(...ws), text: fmtKg(Math.max(...ws)) } : null;
       }).filter(Boolean);
       title = `Carga máxima: ${ex}`;
       sub = 'A maior carga usada no exercício em cada treino';
+    } else if (kind === 'rep') {
+      pts = strength.map((s) => {
+        const rs = s.rows.filter((r) => r.exercise === ex && r.reps !== null && r.reps !== undefined).map((r) => r.reps);
+        if (!rs.length) return null;
+        const best = Math.max(...rs);
+        return { date: s.date, y: best, text: `${best} reps${rs.length > 1 ? ` (total ${rs.reduce((a, b) => a + b, 0)} em ${rs.length} séries)` : ''}` };
+      }).filter(Boolean);
+      title = `Melhor série: ${ex}`;
+      sub = 'O máximo de repetições numa série, em cada treino';
+    } else if (kind === 'sec') {
+      pts = strength.map((s) => {
+        const ss = s.rows.filter((r) => r.exercise === ex && r.seconds !== null && r.seconds !== undefined).map((r) => r.seconds);
+        if (!ss.length) return null;
+        const tot = ss.reduce((a, b) => a + b, 0);
+        return { date: s.date, y: tot, text: `${tot} s (${ss.map((x) => `${x}s`).join(' · ')})` };
+      }).filter(Boolean);
+      title = `Tempo total: ${ex}`;
+      sub = 'Soma dos segundos de todas as séries';
     } else if (ui.chartMetric === 'reps') {
       pts = strength.map((s) => { const r = s.rows.reduce((a, x) => a + (x.reps || 0), 0); return { date: s.date, y: r, text: `${r} reps` }; });
       title = 'Repetições totais';
@@ -1503,7 +1678,7 @@ view.addEventListener('click', (e) => {
     case 'run-save': finishRun(); break;
     case 'r-dist': {
       const input = $('#rDist');
-      input.value = Math.max(0, Math.round(((parseNum(input.value) || 0) + Number(b.dataset.d)) * 100) / 100);
+      input.value = toField(Math.max(0, (parseNum(input.value) || 0) + Number(b.dataset.d)));
       input.dispatchEvent(new Event('input'));
       break;
     }

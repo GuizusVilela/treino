@@ -312,6 +312,16 @@ textarea {
 .sheet-actions { display: flex; gap: 8px; margin-top: 18px; }
 .sheet-actions .btn-primary { flex: 1; }
 
+/* Botão do cronômetro da série por tempo (twist russo, prancha...) */
+.work-btn {
+  display: block; width: 100%; height: 64px; margin-top: 14px; border-radius: 14px;
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
+  background: color-mix(in srgb, var(--accent) 14%, var(--card-2));
+  color: var(--accent); font: inherit; font-size: 18px; font-weight: 700; cursor: pointer;
+  font-variant-numeric: tabular-nums;
+}
+.work-btn.running { background: var(--accent); color: #06210f; }
+
 /* ---------- Timer de descanso ---------- */
 .timer {
   position: fixed; left: 0; right: 0; z-index: 10;

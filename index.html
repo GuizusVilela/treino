@@ -70,8 +70,10 @@
         </div>
         <button type="button" id="sheetClose" class="icon-btn" aria-label="Fechar">&times;</button>
       </div>
+      <!-- Só aparece em exercícios por tempo (ex.: twist russo 30s) -->
+      <button type="button" id="workBtn" class="work-btn" hidden></button>
       <label class="field">
-        <span>Repetições</span>
+        <span id="repsLabel">Repetições</span>
         <div class="stepper">
           <button type="button" data-step="reps" data-delta="-1">−</button>
           <input id="inReps" type="number" inputmode="numeric" min="0" max="999" required>
@@ -82,7 +84,8 @@
         <span>Carga (kg)</span>
         <div class="stepper">
           <button type="button" data-step="weight" data-delta="-1">−</button>
-          <input id="inWeight" type="number" inputmode="decimal" step="0.5" min="0" max="999">
+          <!-- type="text" + inputmode="decimal": teclado numérico que aceita vírgula -->
+          <input id="inWeight" type="text" inputmode="decimal" autocomplete="off" maxlength="6">
           <button type="button" data-step="weight" data-delta="1">+</button>
         </div>
       </label>

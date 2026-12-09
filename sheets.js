@@ -11,7 +11,7 @@ const Sheets = (() => {
   const TAB_WORKOUTS = 'Treinos';
   const TAB_HISTORY = 'Histórico';
   const HEAD_WORKOUTS = ['Treino', 'Exercício', 'Séries', 'Repetições', 'Tipo', 'Cor', 'Dias', 'Minutos'];
-  const HEAD_HISTORY = ['ID', 'Data', 'Treino', 'Exercício', 'Série', 'Repetições', 'Carga (kg)', 'Minutos', 'Observação', 'Distância (km)'];
+  const HEAD_HISTORY = ['ID', 'Data', 'Treino', 'Exercício', 'Série', 'Repetições', 'Carga (kg)', 'Minutos', 'Observação', 'Distância (km)', 'Segundos'];
   const TYPE_LABEL = { musculacao: 'Musculação', presenca: 'Presença', amrap: 'Contra o tempo', corrida: 'Corrida' };
   const DAY_NAMES = ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb'];
 
@@ -126,11 +126,25 @@ const Sheets = (() => {
       .filter((i) => i >= 0);
   }
 
+  /*
+    Coluna "Repetições" da aba Treinos:
+    12 = 12 repetições · máx = o máximo que conseguir · 30s = 30 segundos
+  */
+  const repsCell = (e) => (e.mode === 'max' ? 'máx' : e.mode === 'time' ? `${e.reps}s` : e.reps);
+  function parseRepsCell(v) {
+    const t = noAccent(v);
+    if (/^max/.test(t)) return { mode: 'max', reps: null };
+    const sec = t.match(/^(\d+)\s*(s|seg|segundos?)$/);
+    if (sec) return { mode: 'time', reps: Number(sec[1]) };
+    const n = parseInt(t, 10);
+    return n > 0 ? { mode: 'reps', reps: n } : null;
+  }
+
   const workoutRows = (workouts) => workouts.flatMap((w) => {
     const meta = [TYPE_LABEL[w.type] || TYPE_LABEL.musculacao, w.color || '', (w.days || []).map((d) => DAY_NAMES[d]).join(', '), w.minutes || ''];
     const list = w.exercises.length ? w.exercises : [null];
     return list.map((e) => (e
-      ? [w.name, e.name, w.type === 'amrap' ? '' : e.sets, e.reps, ...meta]
+      ? [w.name, e.name, w.type === 'amrap' ? '' : e.sets, repsCell(e), ...meta]
       : [w.name, '', '', '', ...meta]));
   });
 
@@ -222,9 +236,9 @@ const Sheets = (() => {
         byName.set(name, { name, type: parseType(type), color: String(color || '').trim(), days: parseDays(days), minutes: parseInt(minutes, 10) || null, exercises: [] });
       }
       const wk = byName.get(name);
-      const r = parseInt(reps, 10);
+      const r = parseRepsCell(reps);
       const s = wk.type === 'amrap' ? 1 : parseInt(sets, 10);
-      if (ex && s > 0 && r > 0) wk.exercises.push({ name: String(ex).trim(), sets: Math.min(s, 20), reps: r });
+      if (ex && s > 0 && r) wk.exercises.push({ name: String(ex).trim(), sets: Math.min(s, 20), ...r });
     }
     return [...byName.values()];
   }
@@ -243,26 +257,26 @@ const Sheets = (() => {
     const id = requireSheet();
     const rows = entries.map((h) => [
       h.id, h.date, safeText(h.workout), safeText(h.exercise), h.set, h.reps ?? '', h.weight ?? '',
-      h.minutes ?? '', h.note ? safeText(h.note) : '', h.distance ?? '',
+      h.minutes ?? '', h.note ? safeText(h.note) : '', h.distance ?? '', h.seconds ?? '',
     ]);
     // USER_ENTERED faz a planilha entender a data como data (bom para gráficos)
-    await api(`/${id}/values/${range(TAB_HISTORY, 'A1:J1')}:append?valueInputOption=USER_ENTERED&insertDataOption=INSERT_ROWS`, {
+    await api(`/${id}/values/${range(TAB_HISTORY, 'A1:K1')}:append?valueInputOption=USER_ENTERED&insertDataOption=INSERT_ROWS`, {
       method: 'POST', interactive, body: { values: rows },
     });
     if (!historyHeaderChecked) {
-      // Planilhas de versões anteriores não tinham todas as colunas (Minutos, Observação, Distância)
-      await api(`/${id}/values/${range(TAB_HISTORY, 'A1:J1')}?valueInputOption=RAW`, { method: 'PUT', body: { values: [HEAD_HISTORY] } });
+      // Planilhas de versões anteriores não tinham todas as colunas (Minutos, Observação, Distância, Segundos)
+      await api(`/${id}/values/${range(TAB_HISTORY, 'A1:K1')}?valueInputOption=RAW`, { method: 'PUT', body: { values: [HEAD_HISTORY] } });
       historyHeaderChecked = true;
     }
   }
 
   async function loadHistory(interactive) {
     const id = requireSheet();
-    const res = await api(`/${id}/values/${range(TAB_HISTORY, 'A2:J')}?valueRenderOption=UNFORMATTED_VALUE&dateTimeRenderOption=SERIAL_NUMBER`, { interactive });
+    const res = await api(`/${id}/values/${range(TAB_HISTORY, 'A2:K')}?valueRenderOption=UNFORMATTED_VALUE&dateTimeRenderOption=SERIAL_NUMBER`, { interactive });
     const num = (v) => (v === '' || v === undefined || v === null ? null : Number(v));
     return (res.values || [])
       .filter((r) => r[0] && r[3])
-      .map(([rid, date, workout, exercise, set, reps, weight, minutes, note, distance]) => ({
+      .map(([rid, date, workout, exercise, set, reps, weight, minutes, note, distance, seconds]) => ({
         id: String(rid),
         sessionId: String(rid).split('-')[0],
         date: toISODate(date),
@@ -274,6 +288,7 @@ const Sheets = (() => {
         minutes: num(minutes),
         note: note ? unquote(note) : '',
         distance: num(distance),
+        seconds: num(seconds),
       }));
   }
 
