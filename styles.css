@@ -69,6 +69,11 @@ h1, h2, h3 { letter-spacing: -0.02em; }
 }
 .icon-btn:active { background: var(--card-2); }
 .icon-add { font-size: 30px; font-weight: 300; }
+.icon-btn .ico { width: 24px; height: 24px; color: var(--ink-2); }
+.home-links { margin-top: 18px; }
+.app-footer { text-align: center; padding: 0 16px 16px; font-size: 14px; }
+.app-footer a { color: var(--muted); }
+.home-links .ico { color: var(--accent); }
 
 /* Ponto do dia (Caminho) */
 .daily-point {
@@ -368,6 +373,14 @@ textarea {
 /* ---------- Hábitos ---------- */
 /* Dia da faixa: um anel que vai enchendo (conic-gradient) conforme os hábitos do dia são cumpridos */
 .hd { background: none; border: 0; padding: 0; color: inherit; font: inherit; cursor: pointer; }
+/* Faixa de semanas: rola para o lado e "gruda" em cada semana (scroll-snap) */
+.week-pager { display: flex; overflow-x: auto; scroll-snap-type: x mandatory; scrollbar-width: none; overscroll-behavior-x: contain; touch-action: pan-x pan-y; }
+.week-pager::-webkit-scrollbar { display: none; }
+.week-page { flex: 0 0 100%; scroll-snap-align: start; display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; text-align: center; }
+.hd.future { opacity: .35; cursor: default; }
+.week-nav { display: flex; align-items: center; justify-content: space-between; margin-top: 4px; font-size: 13px; color: var(--muted); }
+.week-nav .icon-btn { min-width: 36px; height: 30px; font-size: 20px; color: var(--ink-2); }
+.week-nav .icon-btn:disabled { opacity: .25; }
 .hd-ring {
   width: 38px; height: 38px; margin: 0 auto; border-radius: 50%; display: grid; place-items: center;
   background: conic-gradient(var(--accent) var(--p), var(--card-2) 0);
@@ -448,6 +461,25 @@ textarea {
 .book-info .habit-bar { display: block; margin: 8px 0 4px; }
 .book-info .pace { color: var(--ink-2); margin-top: 2px; }
 .book-row .book-spine { min-height: 38px; width: 8px; }
+.book-cover { flex: none; width: 48px; height: 72px; object-fit: cover; border-radius: 4px; background: var(--card-2); box-shadow: 0 2px 8px rgb(0 0 0 / .4); }
+.book-row .book-cover { width: 34px; height: 50px; }
+.book-cover.big { float: right; width: 74px; height: 110px; margin: 0 0 8px 12px; }
+.book-head::after { content: ''; display: block; clear: both; }
+.search-row { display: grid; grid-template-columns: 1fr auto; gap: 8px; }
+.search-row .btn { margin: 0; }
+.results { display: grid; gap: 6px; margin-top: 8px; }
+.result {
+  display: flex; gap: 12px; align-items: center; width: 100%; padding: 8px; text-align: left;
+  background: var(--card-2); border: 1px solid var(--line); border-radius: 12px; color: inherit; font: inherit; cursor: pointer;
+}
+.result img, .result .no-cover { flex: none; width: 40px; height: 60px; object-fit: cover; border-radius: 3px; }
+.result .no-cover { display: grid; place-items: center; font-size: 10px; text-align: center; color: var(--muted); border: 1px dashed var(--line); }
+.result b { display: block; font-size: 15px; }
+.result small { display: block; color: var(--muted); font-size: 13px; }
+.cover-pick { display: flex; align-items: center; gap: 12px; margin-top: 10px; }
+.cover-pick:empty { display: none; }
+.cover-pick img { width: 54px; height: 80px; object-fit: cover; border-radius: 4px; }
+.cover-pick .btn { margin: 0 0 0 auto; }
 .book-big { display: flex; align-items: baseline; gap: 8px; }
 .book-big b { font-size: 40px; font-weight: 800; font-variant-numeric: tabular-nums; }
 .book-big span { color: var(--muted); }

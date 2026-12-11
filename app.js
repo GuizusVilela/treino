@@ -757,7 +757,8 @@ $('#sheet').addEventListener('click', (e) => { if (e.target.id === 'sheet') clos
    ===================================================================== */
 // Qual item do menu fica aceso em cada tela (Editar treinos agora fica nas configurações, sem item próprio)
 const TAB_OF = {
-  home: 'treino', treino: 'treino', registrar: 'treino', historico: 'historico', habitos: 'habitos', habito: 'habitos',
+  home: 'treino', treino: 'treino', registrar: 'treino', historico: 'treino', treinos: 'treino', editar: 'treino', novo: 'treino',
+  habitos: 'habitos', habito: 'habitos',
   leitura: 'leitura', livro: 'leitura', 'livro-novo': 'leitura', 'livro-editar': 'leitura', 'meta-leitura': 'leitura',
 };
 
@@ -765,7 +766,7 @@ const TAB_OF = {
   Grupos que podem ser ocultados nas configurações: treinos (Treino + Histórico), hábitos e leitura.
   Cada tela pertence a um grupo; se ele estiver oculto, o app vai para o primeiro grupo visível.
 */
-const GROUPS = { treino: { label: 'Treinos e histórico', home: '#/' }, habitos: { label: 'Hábitos', home: '#/habitos' }, leitura: { label: 'Leitura', home: '#/leitura' } };
+const GROUPS = { treino: { label: 'Treinos', home: '#/' }, habitos: { label: 'Hábitos', home: '#/habitos' }, leitura: { label: 'Leitura', home: '#/leitura' } };
 const tabVisible = (g) => store.get('tabs', {})[g] !== false;
 function groupOf(name) {
   if (name === 'config') return null;
@@ -778,10 +779,30 @@ function applyTabs() {
   document.querySelectorAll('.tabbar a').forEach((a) => { a.hidden = !tabVisible(a.dataset.group); });
 }
 
-// Ponto do dia: muda à meia-noite e percorre os 999 pontos em sequência
+/*
+  Ponto do dia: aleatório, mas o mesmo o dia inteiro (e igual em todos os aparelhos).
+  Como: embaralhamos os 999 pontos uma vez, com um gerador "pseudoaleatório" de semente fixa
+  (sempre dá o mesmo embaralhamento), e cada dia pega a próxima posição dessa lista.
+  Assim nenhum ponto se repete antes de passar pelos 999.
+*/
+const CAMINHO_ORDER = (() => {
+  let seed = 20261211;
+  const rand = () => { // mulberry32: gerador simples e conhecido
+    seed = (seed + 0x6D2B79F5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  const list = Array.from({ length: 999 }, (_, k) => k + 1);
+  for (let i = list.length - 1; i > 0; i--) { // embaralhamento de Fisher–Yates
+    const j = Math.floor(rand() * (i + 1));
+    [list[i], list[j]] = [list[j], list[i]];
+  }
+  return list;
+})();
 function caminhoPoint(d = new Date()) {
   const dayNumber = Math.floor(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 86_400_000);
-  return (dayNumber % 999) + 1;
+  return CAMINHO_ORDER[dayNumber % 999];
 }
 
 function setHeader(title, showBack, opts = {}) {
@@ -791,6 +812,7 @@ function setHeader(title, showBack, opts = {}) {
   $('#kicker').hidden = !opts.kicker;
   $('#btnBack').hidden = !showBack;
   $('#btnSettings').hidden = r === 'config';
+  $('#appFooter').hidden = r !== 'config';
   $('#btnAdd').hidden = !['treinos', 'habitos', 'leitura'].includes(r);
   applyTabs();
   const dp = $('#dailyPoint');
@@ -873,6 +895,16 @@ function renderHome() {
         <span class="tile-name">${esc(w.name)}</span>
         <span class="tile-sub">${w.days.length ? fmtDays(w.days) : TYPES[w.type]}</span>
       </button>`).join('')}</div>`;
+
+  // Atalhos: histórico (calendário + gráficos) e edição dos treinos
+  html += `<div class="home-links">
+    <button class="list-row" data-action="go-historico">
+      <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>
+      <span class="grow"><strong>Histórico e evolução</strong><span class="muted">Calendário e gráficos</span></span><span class="chev">›</span></button>
+    <button class="list-row" data-action="go-treinos">
+      <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13 7l4 4"/></svg>
+      <span class="grow"><strong>Editar treinos</strong><span class="muted">Exercícios, dias e cores</span></span><span class="chev">›</span></button>
+  </div>`;
 
   const pending = state.history.filter((h) => !h.synced).length;
   if (pending && Sheets.status().spreadsheet) {
@@ -1237,7 +1269,7 @@ function renameWorkout(from, to) {
 const ui = { month: null, day: null, chartWorkout: null, chartMetric: 'volume', runMetric: 'pace' };
 
 function renderHistory() {
-  setHeader('Histórico', false);
+  setHeader('Histórico', true);
   const now = new Date();
   if (!ui.month) ui.month = { y: now.getFullYear(), m: now.getMonth() };
   const { y, m } = ui.month;
@@ -1263,11 +1295,8 @@ function renderHistory() {
       <span>${d}</span><span class="dots">${names.slice(0, 3).map((n) => `<i style="background:${esc(colorOf(n))}"></i>`).join('')}</span></button>`;
   }
 
-  // Legenda: cada treino com sua cor e quantas vezes foi feito no mês
-  const counts = {};
-  monthSessions.forEach((s) => { counts[s.workout] = (counts[s.workout] || 0) + 1; });
-  const legendNames = [...new Set([...state.workouts.map((w) => w.name), ...Object.keys(counts)])];
-  const legend = legendNames.map((n) => `<span>${dot(colorOf(n))}${esc(n)} <b>${counts[n] || 0}</b></span>`).join('');
+  // Sem legenda separada: as cores já aparecem nos botões da Evolução logo abaixo,
+  // e tocar num dia mostra o que foi feito nele.
 
   const dayList = ui.day && byDate[ui.day];
   const detail = dayList ? `<div class="day-detail">
@@ -1284,8 +1313,7 @@ function renderHistory() {
       </div>
       <p class="muted" style="margin:0 0 10px;text-align:center">${daysTrained} ${daysTrained === 1 ? 'dia' : 'dias'} de treino</p>
       <div class="calendar">${cells}</div>
-      <div class="legend">${legend}</div>
-      ${detail}
+      ${detail || (daysTrained ? '<p class="muted hint" style="text-align:center;margin:10px 0 0">Toque num dia para ver o treino.</p>' : '')}
     </section>
     <section class="panel" id="evolution"></section>`;
   renderEvolution(sessions);
@@ -1605,8 +1633,7 @@ function renderSettings() {
       ${Object.entries(GROUPS).map(([k, g]) => `<label class="check-row"><input type="checkbox" data-group-toggle="${k}" ${tabVisible(k) ? 'checked' : ''}><span>${g.label}</span></label>`).join('')}
     </section>
     ${tabVisible('treino') ? `<section class="panel"><h2>Treinos</h2>
-      <button class="btn btn-primary" data-action="go-treinos">Editar treinos</button>
-      <label class="muted" style="display:block;margin-top:14px">Descanso entre séries (segundos)
+      <label class="muted" style="display:block">Descanso entre séries (segundos)
         <input id="restInput" class="text-input short" type="number" inputmode="numeric" min="10" max="600" value="${restSeconds()}" style="display:block;margin-top:6px">
       </label></section>` : ''}
     <section class="panel"><h2>Google Planilhas</h2>${google}</section>
@@ -1781,6 +1808,7 @@ view.addEventListener('click', (e) => {
       if (confirm('Desconectar a planilha? Seus dados continuam no celular e na planilha.')) { Sheets.disconnect(); render(); }
       break;
     case 'go-treinos': go('#/treinos'); break;
+    case 'go-historico': go('#/historico'); break;
     case 'export': exportBackup(); break;
     case 'import': $('#importFile').click(); break;
     default: break;
@@ -1799,7 +1827,7 @@ function go(hash) { if (location.hash === hash || (hash === '#/' && !location.ha
 function goBack() {
   const r = route().name;
   if (r === 'editar' || r === 'novo') go('#/treinos');
-  else if (r === 'treinos') go('#/config');
+  else if (r === 'treinos' || r === 'historico') go('#/');
   else if (r === 'habito') go('#/habitos');
   else if (r === 'livro' || r === 'livro-novo' || r === 'meta-leitura') go('#/leitura');
   else if (r === 'livro-editar') go(`#/livro/${route().arg}`);

@@ -38,6 +38,7 @@ function normalizeBook(b, i) {
     started: isISO(b.started) ? b.started : null,
     finished: isISO(b.finished) ? b.finished : null,
     color: /^#[0-9a-f]{6}$/i.test(b.color || '') ? b.color : PALETTE[i % PALETTE.length],
+    cover: /^https:\/\/\S+$/.test(b.cover || '') ? b.cover : '', // endereço da capa (Google Books)
   };
 }
 
@@ -123,7 +124,7 @@ setInterval(() => {
 }, 1000);
 
 /* ---------- 4. Sincronização (chamada pelo syncNow do app.js) ---------- */
-const TAB_BOOKS = { title: 'Livros', head: ['ID', 'Título', 'Autor', 'Status', 'Acompanhar por', 'Total', 'Página atual', 'Capítulos lidos', 'Nomes dos capítulos', 'Nota', 'Início', 'Fim', 'Cor'] };
+const TAB_BOOKS = { title: 'Livros', head: ['ID', 'Título', 'Autor', 'Status', 'Acompanhar por', 'Total', 'Página atual', 'Capítulos lidos', 'Nomes dos capítulos', 'Nota', 'Início', 'Fim', 'Cor', 'Capa'] };
 const TAB_READS = { title: 'Leituras', head: ['ID', 'Data', 'Livro ID', 'Livro', 'Páginas', 'Capítulos', 'Minutos'] };
 const TAB_NOTES = { title: 'Anotações', head: ['ID', 'Data', 'Livro ID', 'Livro', 'Página', 'Texto'] };
 
@@ -131,7 +132,7 @@ async function syncBooks(interactive) {
   const titleOf = (id) => (bookById(id) || {}).title || '';
   const push = () => Sheets.saveTables([
     { ...TAB_BOOKS, rows: B.books.map((b) => [b.id, b.title, b.author, BOOK_STATUS[b.status], b.mode === 'pages' ? 'Páginas' : 'Capítulos', b.total,
-      b.mode === 'pages' ? b.progress : '', b.chaptersDone.map((n) => n + 1).join(' '), b.chapterNames.join(' | '), b.rating || '', b.started, b.finished, b.color]) },
+      b.mode === 'pages' ? b.progress : '', b.chaptersDone.map((n) => n + 1).join(' '), b.chapterNames.join(' | '), b.rating || '', b.started, b.finished, b.color, b.cover]) },
     { ...TAB_READS, rows: B.log.map((r) => [r.id, r.date, r.bookId, titleOf(r.bookId), r.pages || '', r.chapters || '', r.minutes || '']) },
     { ...TAB_NOTES, rows: B.notes.map((n) => [n.id, n.date, n.bookId, titleOf(n.bookId), n.page ?? '', n.text]) },
   ], interactive);
@@ -147,7 +148,7 @@ async function syncBooks(interactive) {
         id: String(r[0]), title: String(r[1]), author: String(r[2] || ''), status: statusKey(r[3]),
         mode: String(r[4]).startsWith('Cap') ? 'chapters' : 'pages', total: r[5], progress: r[6],
         chaptersDone: String(r[7] || '').split(/\s+/).filter(Boolean).map((n) => Number(n) - 1),
-        chapterNames: String(r[8] || '').split(' | '), rating: r[9], started: date(r[10]), finished: date(r[11]), color: r[12],
+        chapterNames: String(r[8] || '').split(' | '), rating: r[9], started: date(r[10]), finished: date(r[11]), color: r[12], cover: String(r[13] || ''),
       }, i));
       B.log = reads.filter((r) => r[0] && r[1]).map((r) => ({ id: String(r[0]), date: date(r[1]), bookId: String(r[2]), pages: Number(r[4]) || 0, chapters: Number(r[5]) || 0, minutes: Number(r[6]) || 0 }));
       B.notes = notes.filter((r) => r[0] && r[5]).map((r) => ({ id: String(r[0]), date: date(r[1]), bookId: String(r[2]), page: r[4] === '' ? null : Number(r[4]), text: String(r[5]) }));
@@ -164,7 +165,11 @@ function goalBar(label, value, target, color = 'var(--accent)') {
   return `<div class="goal-line"><div class="goal-text"><span>${label}</span><b>${fmtNum(value)} de ${fmtNum(target)}</b></div>
     <div class="habit-bar" style="--wc:${color};margin:6px 0 0"><div style="width:${pct}%"></div></div></div>`;
 }
-const spine = (b) => `<span class="book-spine" style="background:${esc(b.color)}"></span>`;
+// Capa do livro, ou a lombada colorida quando não há capa (ou a imagem não carrega, ex.: sem internet)
+const spine = (b) => (b.cover
+  ? `<img class="book-cover" src="${esc(b.cover)}" alt="" loading="lazy" referrerpolicy="no-referrer"
+      onerror="this.outerHTML='<span class=&quot;book-spine&quot; style=&quot;background:${esc(b.color)}&quot;></span>'">`
+  : `<span class="book-spine" style="background:${esc(b.color)}"></span>`);
 
 function renderReading() {
   setHeader('Leitura', false, { kicker: new Date().toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long' }) });
@@ -229,6 +234,7 @@ function renderBook(id) {
   const atEnd = bookDone(b) >= b.total;
 
   const head = `<section class="panel book-head">
+    ${b.cover ? `<img class="book-cover big" src="${esc(b.cover)}" alt="Capa de ${esc(b.title)}" referrerpolicy="no-referrer" onerror="this.remove()">` : ''}
     <div class="book-big"><b>${bookDone(b)}</b><span>/ ${b.total} ${b.mode === 'pages' ? 'páginas' : 'capítulos'}</span><em>${bookPct(b)}%</em></div>
     <div class="habit-bar" style="--wc:${esc(b.color)};margin:10px 0 0"><div style="width:${bookPct(b)}%"></div></div>
     ${paceText(b) ? `<p class="muted" style="margin:10px 0 0">${esc(paceText(b))}</p>` : ''}
@@ -300,6 +306,14 @@ function renderBookForm(id) {
   setHeader(isNew ? 'Novo livro' : 'Editar livro', true);
   view.innerHTML = `
     <form id="bForm" autocomplete="off" novalidate>
+      <label class="form-label" for="bSearch">Buscar no Google Books</label>
+      <div class="search-row">
+        <input id="bSearch" class="text-input" type="search" enterkeyhint="search" placeholder="Título, autor ou ISBN" value="${isNew ? '' : esc(b.title)}">
+        <button type="button" class="btn" data-search>Buscar</button>
+      </div>
+      <div id="bResults" class="results"></div>
+      <input type="hidden" name="cover" value="${esc(b.cover)}">
+      <div id="bCover" class="cover-pick"></div>
       <label class="form-label" for="bTitle">Título</label>
       <input id="bTitle" name="title" class="text-input" maxlength="120" value="${isNew ? '' : esc(b.title)}" placeholder="Ex.: Caminho">
       <label class="form-label" for="bAuthor">Autor (opcional)</label>
@@ -338,6 +352,80 @@ function renderBookForm(id) {
   form.addEventListener('change', (e) => { if (e.target.name === 'mode') apply(); });
   form.addEventListener('submit', (e) => { e.preventDefault(); saveBookForm(form, isNew ? null : b.id); });
   apply();
+
+  // Capa escolhida: miniatura com opção de remover
+  const showCover = () => {
+    const url = form.elements.cover.value;
+    $('#bCover').innerHTML = url ? `<img src="${esc(url)}" alt="Capa" referrerpolicy="no-referrer">
+      <span class="muted">Capa do Google Books</span><button type="button" class="btn btn-ghost" data-uncover>Remover capa</button>` : '';
+  };
+  showCover();
+
+  // Busca: o Enter no campo de busca busca em vez de enviar o formulário
+  let results = [];
+  const doSearch = async () => {
+    const q = $('#bSearch').value.trim();
+    const box = $('#bResults');
+    if (!q) { toast('Digite o título, autor ou ISBN'); return; }
+    box.innerHTML = '<p class="muted">Buscando…</p>';
+    try {
+      results = await searchBooks(q);
+      box.innerHTML = results.length ? results.map((r, k) => `
+        <button type="button" class="result" data-pick="${k}">
+          ${r.cover ? `<img src="${esc(r.cover)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : '<span class="no-cover">sem capa</span>'}
+          <span><b>${esc(r.title)}</b><small>${esc([r.author, r.year, r.pages ? `${r.pages} páginas` : ''].filter(Boolean).join(' · '))}</small></span>
+        </button>`).join('') : '<p class="muted">Nada encontrado. Tente outras palavras ou preencha à mão.</p>';
+    } catch (err) {
+      box.innerHTML = err.message === 'limite'
+        ? '<p class="muted">O Google limitou as buscas agora. Tente de novo em alguns minutos ou preencha à mão.</p>'
+        : '<p class="muted">Não consegui buscar agora (sem internet?). Preencha à mão.</p>';
+    }
+  };
+  $('#bSearch').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); doSearch(); } });
+  form.addEventListener('click', (e) => {
+    if (e.target.closest('[data-search]')) doSearch();
+    if (e.target.closest('[data-uncover]')) { form.elements.cover.value = ''; showCover(); }
+    const pick = e.target.closest('[data-pick]');
+    if (!pick) return;
+    const r = results[Number(pick.dataset.pick)];
+    form.elements.title.value = r.title;
+    form.elements.author.value = r.author;
+    form.elements.cover.value = r.cover;
+    if (r.pages && form.querySelector('input[name="mode"]:checked').value === 'pages') form.elements.total.value = r.pages;
+    $('#bResults').innerHTML = '';
+    showCover();
+    toast('Dados preenchidos. Confira e salve.');
+  });
+}
+
+/*
+  Google Books: busca pública, não precisa de login.
+  Pedimos só os campos que usamos (fields=...) para a resposta vir pequena.
+  Um número de 10 ou 13 dígitos é tratado como ISBN.
+*/
+async function searchBooks(q) {
+  const digits = q.replace(/[-\s]/g, '');
+  const query = /^(\d{9}[\dX]|\d{13})$/i.test(digits) ? `isbn:${digits}` : q;
+  const url = `https://www.googleapis.com/books/v1/volumes?q=${encodeURIComponent(query)}&maxResults=10&printType=books`
+    + '&fields=items(volumeInfo(title,subtitle,authors,pageCount,publishedDate,imageLinks))';
+  // Com a chave do projeto (config.js) o limite de buscas é bem maior; sem ela, o Google limita muito.
+  // Se a chave não tiver a Books API ativada, tenta sem chave.
+  const key = (window.APP_CONFIG || {}).GOOGLE_API_KEY;
+  let res = key ? await fetch(`${url}&key=${encodeURIComponent(key)}`) : null;
+  if (!res || !res.ok) res = await fetch(url);
+  if (!res.ok) throw new Error(res.status === 429 ? 'limite' : `Google Books ${res.status}`);
+  const data = await res.json();
+  return (data.items || []).map(({ volumeInfo: v }) => {
+    const img = (v.imageLinks && (v.imageLinks.thumbnail || v.imageLinks.smallThumbnail)) || '';
+    return {
+      title: [v.title, v.subtitle].filter(Boolean).join(': ').slice(0, 120),
+      author: (v.authors || []).join(', ').slice(0, 80),
+      pages: v.pageCount || 0,
+      year: (v.publishedDate || '').slice(0, 4),
+      // A capa vem com http e um efeito de "página dobrada"; trocamos por https e tiramos o efeito
+      cover: img.replace(/^http:/, 'https:').replace('&edge=curl', ''),
+    };
+  }).filter((r) => r.title);
 }
 
 function saveBookForm(form, id) {
@@ -352,7 +440,7 @@ function saveBookForm(form, id) {
   if (!(total > 0)) return fail(mode === 'chapters' ? 'Informe o número de capítulos.' : 'Informe o número de páginas.');
   const old = id ? bookById(id) : null;
   const b = normalizeBook({
-    ...(old || {}), id: id || undefined, title, author: fd.get('author'), mode, total, chapterNames: names,
+    ...(old || {}), id: id || undefined, title, author: fd.get('author'), mode, total, chapterNames: names, cover: fd.get('cover'),
     status: old ? old.status : fd.get('status'), color: fd.get('color') || (old && old.color),
     started: old ? old.started : (fd.get('status') === 'reading' ? today() : null),
   }, B.books.length);

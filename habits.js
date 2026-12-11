@@ -178,18 +178,29 @@ function renderHabits() {
     : `Marcando: ${dayLabel(day).toLowerCase()}`;
   setHeader('Hábitos', false, { kicker });
 
-  // Últimos 7 dias: dá para marcar um dia que você esqueceu. O anel mostra quanto do dia foi cumprido.
+  /*
+    Semanas (segunda a domingo), lado a lado numa faixa que rola para o lado.
+    O CSS "scroll-snap" faz cada arrasto parar certinho numa semana, sem código de gesto.
+    Tocar num dia passado permite marcar o que você esqueceu. O anel mostra quanto do dia foi cumprido.
+  */
   const list = allHabits();
-  const days = Array.from({ length: 7 }, (_, k) => addDaysISO(today(), k - 6));
-  const strip = days.map((d) => {
+  const ring = (d) => {
     const doneN = list.filter((h) => habitDone(h, d)).length;
     const pct = list.length ? Math.round((doneN / list.length) * 100) : 0;
     const [y, m, dd] = d.split('-').map(Number);
     const wd = DAY_SHORT[new Date(y, m - 1, dd).getDay()].charAt(0);
+    if (d > today()) return `<span class="hd future"><span class="wd-name">${wd}</span><span class="hd-ring"><span>${dd}</span></span></span>`;
     return `<button class="hd ${d === day ? 'selected' : ''} ${pct === 100 ? 'perfect' : ''}" data-action="h-day" data-date="${d}" aria-label="${esc(dayLabel(d))}: ${doneN} de ${list.length}">
       <span class="wd-name">${wd}</span>
       <span class="hd-ring" style="--p:${pct}%"><span>${dd}</span></span></button>`;
-  }).join('');
+  };
+  // Segunda-feira da semana de uma data (getDay: domingo = 0, segunda = 1...)
+  const mondayOf = (d) => { const [y, m, dd] = d.split('-').map(Number); return addDaysISO(d, -((new Date(y, m - 1, dd).getDay() + 6) % 7)); };
+  const WEEKS = 26; // cerca de 6 meses para trás
+  const mondays = Array.from({ length: WEEKS }, (_, k) => addDaysISO(mondayOf(today()), (k - WEEKS + 1) * 7));
+  const strip = mondays.map((mon) => `<div class="week-page">${Array.from({ length: 7 }, (_, k) => ring(addDaysISO(mon, k))).join('')}</div>`).join('');
+  // Semana que aparece primeiro: a do dia escolhido (para não pular de volta ao marcar um dia antigo)
+  const startPage = Math.max(0, mondays.indexOf(mondayOf(day)));
 
   const doneToday = list.filter((h) => habitDone(h, day)).length;
   const board = medalBoard();
@@ -243,11 +254,37 @@ function renderHabits() {
     <section class="week habit-week" aria-label="Últimos 7 dias">
       <div class="week-head"><span>${doneToday} de ${list.length} ${day === today() ? 'hoje' : 'neste dia'}</span>
         <b>${perfectTrack && perfectTrack.current ? `${perfectTrack.current} ${perfectTrack.current === 1 ? 'dia perfeito' : 'dias perfeitos'} seguidos` : ''}</b></div>
-      <div class="week-days">${strip}</div></section>
+      <div class="week-pager" id="hPager">${strip}</div>
+      <div class="week-nav">
+        <button class="icon-btn" data-action="h-week" data-d="-1" aria-label="Semana anterior">‹</button>
+        <span id="hWeekLabel"></span>
+        <button class="icon-btn" data-action="h-week" data-d="1" aria-label="Próxima semana">›</button>
+      </div></section>
     ${list.length ? cards : '<p class="muted">Nenhum hábito ainda. Toque no + para criar.</p>'}
     <button class="list-row add-row" data-action="h-new">+ Novo hábito</button>
     <section class="panel medals"><h2>Medalhas</h2>${medals}
       ${nexts ? `<div class="section-title" style="margin-top:18px">Próximas</div>${nexts}` : ''}</section>`;
+
+  // Abre já na semana do dia escolhido e atualiza o rótulo ("Esta semana", "24 nov – 30 nov") ao arrastar
+  const pager = $('#hPager');
+  const fmtShort = (d) => { const [y, m, dd] = d.split('-').map(Number); return new Date(y, m - 1, dd).toLocaleDateString('pt-BR', { day: 'numeric', month: 'short' }).replace('.', ''); };
+  const pageNow = () => Math.round(pager.scrollLeft / pager.clientWidth);
+  const label = () => {
+    const k = Math.min(WEEKS - 1, Math.max(0, pageNow()));
+    const ago = WEEKS - 1 - k;
+    $('#hWeekLabel').textContent = ago === 0 ? 'Esta semana' : ago === 1 ? 'Semana passada' : `${fmtShort(mondays[k])} – ${fmtShort(addDaysISO(mondays[k], 6))}`;
+    document.querySelector('[data-action="h-week"][data-d="1"]').disabled = ago === 0;
+    document.querySelector('[data-action="h-week"][data-d="-1"]').disabled = k === 0;
+  };
+  pager.scrollLeft = startPage * pager.clientWidth;
+  label();
+  pager.addEventListener('scroll', label, { passive: true });
+}
+
+// Setas ‹ ›: andam uma semana (útil no computador, onde não dá para arrastar com o dedo)
+function moveHabitWeek(d) {
+  const pager = $('#hPager');
+  pager.scrollBy({ left: d * pager.clientWidth, behavior: 'smooth' });
 }
 
 /* ---------- 6. Tela: criar ou editar hábito ---------- */
@@ -347,6 +384,7 @@ view.addEventListener('click', (e) => {
       break;
     }
     case 'h-day': H.day = b.dataset.date; renderHabits(); break;
+    case 'h-week': moveHabitWeek(Number(b.dataset.d)); break;
     case 'h-edit': go(b.dataset.id === 'leitura' ? '#/meta-leitura' : `#/habito/${encodeURIComponent(h.id)}`); break;
     case 'h-reading': go('#/leitura'); break;
     case 'h-new': go('#/habito'); break;

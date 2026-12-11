@@ -27,7 +27,8 @@ Abra http://localhost:8080. Dica: no Chrome, F12 → ícone de celular para ver 
 ## Configurar o Google Planilhas (uma vez, ~15 min)
 
 1. Entre em https://console.cloud.google.com e crie um projeto (ex.: "Treino").
-2. **Ative as APIs:** menu → *APIs e serviços* → *Biblioteca*. Ative **Google Sheets API**, **Google Picker API** e **Google Drive API**.
+2. **Ative as APIs:** menu → *APIs e serviços* → *Biblioteca*. Ative **Google Sheets API**, **Google Picker API**,
+   **Google Drive API** e **Books API** (capas dos livros).
 3. **Tela de consentimento:** menu → *Google Auth Platform* (ou *Tela de consentimento OAuth*).
    - Tipo de usuário: **Externo**. Preencha o nome do app e seu e-mail.
    - Em *Acesso a dados*, adicione o escopo `.../auth/drive.file`.
@@ -36,7 +37,7 @@ Abra http://localhost:8080. Dica: no Chrome, F12 → ícone de celular para ver 
    Em *Origens JavaScript autorizadas*, adicione `http://localhost:8080` e, depois de publicar, o endereço do site
    (ex.: `https://seu-usuario.github.io`). Copie o **ID do cliente**.
 5. **Chave de API:** *Credenciais* → *Criar credenciais* → *Chave de API*. Restrinja a chave à **Google Picker API**
-   e aos sites `localhost:8080/*` e `seu-usuario.github.io/*`.
+   e à **Books API**, e aos sites `localhost:8080/*` e `seu-usuario.github.io/*`.
 6. **Número do projeto:** menu → *IAM e administrador* → *Configurações* → **Número do projeto**.
 7. Coloque os três valores em `config.js`.
 
@@ -55,7 +56,7 @@ A planilha terá duas abas:
 - **Hábitos:** `ID | Hábito | Tipo | Meta | Passo | Unidade | Cor | Criado em` (Tipo é `Sim/não` ou `Quantidade`).
 - **Hábitos (registro):** `Data | ID | Hábito | Valor`, uma linha por hábito marcado em cada dia.
   As duas abas de hábitos são criadas sozinhas na primeira sincronização.
-- **Livros:** `ID | Título | Autor | Status | Acompanhar por | Total | Página atual | Capítulos lidos | Nomes dos capítulos | Nota | Início | Fim | Cor`
+- **Livros:** `ID | Título | Autor | Status | Acompanhar por | Total | Página atual | Capítulos lidos | Nomes dos capítulos | Nota | Início | Fim | Cor | Capa`
   (Capítulos lidos são números separados por espaço, ex.: `1 2 5`; nomes dos capítulos separados por ` | `).
 - **Leituras:** `ID | Data | Livro ID | Livro | Páginas | Capítulos | Minutos`, uma linha por leitura registrada (quanto avançou).
 - **Anotações:** `ID | Data | Livro ID | Livro | Página | Texto`.

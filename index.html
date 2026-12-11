@@ -22,7 +22,10 @@
       <h1 id="title">Treino</h1>
     </div>
     <button id="btnAdd" class="icon-btn icon-add" aria-label="Novo treino" hidden>+</button>
-    <button id="btnSettings" class="icon-btn" aria-label="Configurações">&#9881;</button>
+    <!-- Engrenagem desenhada em SVG (o símbolo ⚙ vira emoji colorido em alguns celulares) -->
+    <button id="btnSettings" class="icon-btn" aria-label="Configurações">
+      <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1.08-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1.08 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+    </button>
     <!-- Ponto do dia de Caminho: abre o texto no site oficial -->
     <a id="dailyPoint" class="daily-point" target="_blank" rel="noopener" hidden>
       <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v18M7 8.5h10"/></svg>
@@ -33,6 +36,10 @@
 
   <!-- Área onde o app.js desenha cada tela -->
   <main id="view"></main>
+  <!-- Link fixo no HTML (o Google confere se a página inicial aponta para a política); aparece nas Configurações -->
+  <footer id="appFooter" class="app-footer" hidden>
+    <a href="privacidade.html">Política de privacidade</a>
+  </footer>
 
   <!-- Menu inferior: as três abas do app -->
   <nav class="tabbar" aria-label="Seções">
@@ -40,10 +47,6 @@
     <a href="#/" data-tab="treino" data-group="treino">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9v6M6 6v12M18 6v12M21 9v6M6 12h12"/></svg>
       <span>Treino</span>
-    </a>
-    <a href="#/historico" data-tab="historico" data-group="treino">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>
-      <span>Histórico</span>
     </a>
     <a href="#/habitos" data-tab="habitos" data-group="habitos">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/><path d="M8 11l3 3 9-9"/></svg>
