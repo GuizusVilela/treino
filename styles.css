@@ -509,6 +509,10 @@ textarea {
 .session-row { display: flex; align-items: center; gap: 10px; padding: 6px 0; border-bottom: 1px solid var(--line); font-variant-numeric: tabular-nums; }
 .session-row span:nth-child(2) { flex: 1; color: var(--ink-2); }
 .segmented.three { grid-template-columns: repeat(3, 1fr); }
+.segmented.four { grid-template-columns: repeat(4, 1fr); }
+.segmented.four label { padding-left: 4px; padding-right: 4px; font-size: 14px; }
+.date-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.date-pair .text-input { margin-top: 6px; font-size: 16px; min-width: 0; }
 .check-row { display: flex; gap: 12px; align-items: flex-start; margin: 14px 0; font-size: 16px; cursor: pointer; }
 .check-row input { width: 22px; height: 22px; margin: 1px 0 0; accent-color: var(--accent); flex: none; }
 .check-row small { display: block; color: var(--muted); font-size: 13px; margin-top: 2px; }

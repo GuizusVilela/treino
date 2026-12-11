@@ -329,11 +329,30 @@ function renderBookForm(id) {
         <label class="form-label" for="bNames">Nomes dos capítulos (opcional, um por linha)</label>
         <textarea id="bNames" name="names" spellcheck="false" style="min-height:120px">${esc(b.chapterNames.join('\n'))}</textarea>
       </div>
-      ${isNew ? `<span class="form-label">Quando</span>
-      <div class="segmented">
-        <label><input type="radio" name="status" value="reading" checked><span>Começar agora</span></label>
-        <label><input type="radio" name="status" value="queue"><span>Quero ler</span></label>
-      </div>` : ''}
+      <span class="form-label">Situação</span>
+      <div class="segmented ${isNew ? 'three' : 'four'}">
+        ${[['reading', 'Lendo'], ['queue', 'Quero ler'], ['done', 'Já li'], ...(isNew ? [] : [['dropped', 'Parei']])].map(([v, t]) => `
+        <label><input type="radio" name="status" value="${v}" ${b.status === v ? 'checked' : ''}><span>${t}</span></label>`).join('')}
+      </div>
+      <!--
+        Progresso e datas anteriores: entram direto no livro, SEM criar registro de leitura.
+        Assim não contam na meta de hoje, na sequência nem no gráfico dos últimos dias.
+      -->
+      <div data-field="progress">
+        <label class="form-label" for="bProg" id="bProgLabel"></label>
+        <input id="bProg" name="progress" class="text-input short" type="number" inputmode="numeric" min="0" max="20000" value="${bookDone(b) || ''}" placeholder="0">
+        <p class="muted hint">Para o que você leu antes. Não conta como leitura de hoje.</p>
+      </div>
+      <div data-field="done">
+        <div class="date-pair">
+          <label class="form-label">Comecei em (opcional)<input name="started" class="text-input" type="date" max="${today()}" value="${b.started || ''}"></label>
+          <label class="form-label">Terminei em<input name="finished" class="text-input" type="date" max="${today()}" value="${b.finished || today()}"></label>
+        </div>
+        <span class="form-label">Nota (opcional)</span>
+        <div class="star-pick">${[1, 2, 3, 4, 5].map((n) => `<button type="button" data-star="${n}" class="${n <= b.rating ? 'on' : ''}" aria-label="${n} estrelas">★</button>`).join('')}</div>
+        <input type="hidden" name="rating" value="${b.rating || 0}">
+        <p class="muted hint">Livro lido entra na meta de livros do ano de término, sem mexer na leitura de hoje.</p>
+      </div>
       <span class="form-label">Cor da lombada</span>
       <div class="swatches">${PALETTE.map((c, k) => `
         <label style="background:${c}" aria-label="Cor ${k + 1}"><input type="radio" name="color" value="${c}" ${b.color === c ? 'checked' : ''}></label>`).join('')}</div>
@@ -348,8 +367,20 @@ function renderBookForm(id) {
     const chapters = form.querySelector('input[name="mode"]:checked').value === 'chapters';
     $('#bTotalLabel').textContent = chapters ? 'Número de capítulos' : 'Número de páginas';
     form.querySelector('[data-field="names"]').hidden = !chapters;
+    const status = form.querySelector('input[name="status"]:checked').value;
+    $('#bProgLabel').textContent = chapters ? 'Capítulos que já li' : 'Já li até a página';
+    form.querySelector('[data-field="progress"]').hidden = !(status === 'reading' || status === 'dropped');
+    form.querySelector('[data-field="done"]').hidden = status !== 'done';
   };
-  form.addEventListener('change', (e) => { if (e.target.name === 'mode') apply(); });
+  form.addEventListener('change', (e) => { if (e.target.name === 'mode' || e.target.name === 'status') apply(); });
+  // Estrelas: tocar de novo na mesma estrela tira a nota
+  form.addEventListener('click', (e) => {
+    const star = e.target.closest('[data-star]');
+    if (!star) return;
+    const n = Number(star.dataset.star) === Number(form.elements.rating.value) ? 0 : Number(star.dataset.star);
+    form.elements.rating.value = n;
+    form.querySelectorAll('[data-star]').forEach((s) => s.classList.toggle('on', Number(s.dataset.star) <= n));
+  });
   form.addEventListener('submit', (e) => { e.preventDefault(); saveBookForm(form, isNew ? null : b.id); });
   apply();
 
@@ -439,11 +470,36 @@ function saveBookForm(form, id) {
   if (mode === 'chapters' && !(total > 0) && names.length) total = names.length; // só os nomes já bastam
   if (!(total > 0)) return fail(mode === 'chapters' ? 'Informe o número de capítulos.' : 'Informe o número de páginas.');
   const old = id ? bookById(id) : null;
+  const status = BOOK_STATUS[fd.get('status')] ? fd.get('status') : 'reading';
+  const extra = {}; // progresso, datas e nota que mudam conforme a situação
+
+  if (status === 'done') {
+    // Já li: livro completo, com as datas informadas. Nenhum registro de leitura é criado.
+    const started = String(fd.get('started') || '') || null;
+    const finished = String(fd.get('finished') || '') || today();
+    if (finished > today()) return fail('A data de término não pode ser no futuro.');
+    if (started && started > finished) return fail('A data de início precisa ser antes do término.');
+    Object.assign(extra, {
+      progress: total, chaptersDone: Array.from({ length: total }, (_, k) => k),
+      started, finished, rating: Number(fd.get('rating')) || 0,
+    });
+  } else {
+    // Progresso anterior: só aplica se você mudou o número (ou o modo), para não bagunçar capítulos marcados fora de ordem
+    const n = Math.max(0, parseInt(fd.get('progress'), 10) || 0);
+    if (n > total) return fail(`O progresso não pode passar de ${total}.`);
+    if (!old || n !== bookDone(old) || mode !== old.mode) {
+      Object.assign(extra, { progress: n, chaptersDone: Array.from({ length: Math.min(n, total) }, (_, k) => k) });
+    }
+    if (old && old.status === 'done') Object.assign(extra, { finished: null }); // saiu de "lido"
+    if (!old) extra.started = status === 'reading' ? today() : null;
+    else if (status === 'reading' && !old.started) extra.started = today();
+  }
+
   const b = normalizeBook({
     ...(old || {}), id: id || undefined, title, author: fd.get('author'), mode, total, chapterNames: names, cover: fd.get('cover'),
-    status: old ? old.status : fd.get('status'), color: fd.get('color') || (old && old.color),
-    started: old ? old.started : (fd.get('status') === 'reading' ? today() : null),
+    status, color: fd.get('color') || (old && old.color), ...extra,
   }, B.books.length);
+  if (B.askFinish === b.id) B.askFinish = null;
   if (old) B.books[B.books.indexOf(old)] = b; else B.books.push(b);
   booksChanged();
   syncNow(true);
