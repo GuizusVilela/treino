@@ -813,6 +813,9 @@ function setHeader(title, showBack, opts = {}) {
   $('#btnBack').hidden = !showBack;
   $('#btnSettings').hidden = r === 'config';
   $('#appFooter').hidden = r !== 'config';
+  // Aviso "conecte a planilha": nas telas principais, até existir uma planilha conectada
+  const st = Sheets.status();
+  $('#syncBanner').hidden = !(st.configured && !st.spreadsheet && ['home', 'habitos', 'leitura'].includes(r));
   $('#btnAdd').hidden = !['treinos', 'habitos', 'leitura'].includes(r);
   applyTabs();
   const dp = $('#dailyPoint');
@@ -1615,7 +1618,14 @@ function renderSettings() {
     google = `<p class="muted">A conexão com o Google ainda não foi configurada. Preencha as chaves no arquivo
       <b>config.js</b> (o passo a passo está no LEIA-ME).</p>`;
   } else if (!st.spreadsheet) {
-    google = `<p class="muted">Guarde seus treinos e seu histórico numa planilha do seu Google Drive.</p>
+    google = `<p class="muted">Hoje seus dados estão só neste aparelho. Conecte uma planilha do seu Google Drive
+        para guardar treinos, hábitos e leituras e não perder nada se trocar de celular ou limpar o navegador.</p>
+      <ol class="steps">
+        <li>Toque em <b>Criar minha planilha</b>. Se já usou o app em outro aparelho, toque em <b>Escolher planilha existente</b>.</li>
+        <li>Entre com sua conta Google e toque em <b>Continuar</b> para permitir o acesso.
+          Se aparecer “O Google não verificou este app”, toque em <b>Avançado</b> e depois em <b>Acessar</b>.</li>
+        <li>Pronto: o app passa a salvar sozinho na planilha.</li>
+      </ol>
       <button class="btn btn-primary" data-action="g-create">Criar minha planilha</button>
       <button class="btn" data-action="g-pick">Escolher planilha existente</button>`;
   } else {
@@ -1627,7 +1637,11 @@ function renderSettings() {
          href="https://docs.google.com/spreadsheets/d/${encodeURIComponent(st.spreadsheet.id)}" target="_blank" rel="noopener">Abrir planilha</a>
       <button class="btn btn-ghost" data-action="g-disconnect">Desconectar</button>`;
   }
+  // Sem planilha conectada, o painel do Google vem primeiro (é o mais importante)
+  const googlePanel = `<section class="panel ${st.configured && !st.spreadsheet ? 'panel-alert' : ''}" id="googlePanel"><h2>Google Planilhas</h2>${google}</section>`;
+  const googleFirst = st.configured && !st.spreadsheet;
   view.innerHTML = `
+    ${googleFirst ? googlePanel : ''}
     <section class="panel"><h2>Abas no menu</h2>
       <p class="muted">Mostre só o que você usa. Ocultar uma aba não apaga nada.</p>
       ${Object.entries(GROUPS).map(([k, g]) => `<label class="check-row"><input type="checkbox" data-group-toggle="${k}" ${tabVisible(k) ? 'checked' : ''}><span>${g.label}</span></label>`).join('')}
@@ -1636,7 +1650,7 @@ function renderSettings() {
       <label class="muted" style="display:block">Descanso entre séries (segundos)
         <input id="restInput" class="text-input short" type="number" inputmode="numeric" min="10" max="600" value="${restSeconds()}" style="display:block;margin-top:6px">
       </label></section>` : ''}
-    <section class="panel"><h2>Google Planilhas</h2>${google}</section>
+    ${googleFirst ? '' : googlePanel}
     <section class="panel"><h2>Backup</h2>
       <p class="muted">Salve uma cópia dos seus dados num arquivo, ou restaure de um.</p>
       <button class="btn" data-action="export">Exportar backup</button>

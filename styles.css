@@ -91,6 +91,22 @@ h1, h2, h3 { letter-spacing: -0.02em; }
 
 main { padding: 16px; max-width: 640px; margin: 0 auto; }
 
+/* Aviso "conecte a planilha" (some quando há planilha conectada) */
+.sync-banner {
+  display: flex; align-items: center; gap: 12px; max-width: 608px; margin: 14px auto 0; padding: 12px 14px;
+  border-radius: 14px; text-decoration: none; color: var(--text); font-size: 14px;
+  background: rgba(251, 191, 36, 0.12); border: 1px solid rgba(251, 191, 36, 0.4);
+}
+@media (max-width: 640px) { .sync-banner { margin: 14px 16px 0; } }
+.sync-banner[hidden] { display: none; }
+.sync-banner .ico { color: #fbbf24; }
+.sync-banner > span:first-of-type { flex: 1; }
+.sync-banner small { display: block; color: var(--ink-2); font-size: 13px; margin-top: 2px; line-height: 1.4; }
+.sync-banner .sb-cta { color: #fbbf24; font-weight: 700; white-space: nowrap; }
+.panel-alert { border-color: rgba(251, 191, 36, 0.45); }
+.steps { margin: 4px 0 14px; padding-left: 20px; color: var(--ink-2); font-size: 14px; line-height: 1.5; }
+.steps li { margin: 6px 0; }
+
 /* ---------- Botões ---------- */
 .btn {
   min-height: var(--tap); padding: 0 18px;

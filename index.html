@@ -38,6 +38,14 @@
   </header>
 
   <!-- Área onde o app.js desenha cada tela -->
+  <!-- Aviso que fica nas telas principais enquanto não houver planilha conectada (o app.js mostra/esconde) -->
+  <a id="syncBanner" class="sync-banner" href="#/config" hidden>
+    <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 9v4M12 17h.01"/><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/></svg>
+    <span><b>Seus dados estão só neste aparelho</b>
+      <small>Conecte sua planilha do Google para guardar o histórico: Configurações → Criar minha planilha.</small></span>
+    <span class="sb-cta">Conectar ›</span>
+  </a>
+
   <main id="view"></main>
   <!-- Link fixo no HTML (o Google confere se a página inicial aponta para a política); aparece nas Configurações -->
   <footer id="appFooter" class="app-footer" hidden>
