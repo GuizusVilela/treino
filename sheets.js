@@ -159,7 +159,7 @@ const Sheets = (() => {
       method: 'POST',
       interactive: true,
       body: {
-        properties: { title: 'Meu Treino', locale: 'pt_BR' },
+        properties: { title: 'Ora et Labora', locale: 'pt_BR' },
         sheets: [
           { properties: { title: TAB_WORKOUTS, gridProperties: { frozenRowCount: 1 } } },
           { properties: { title: TAB_HISTORY, gridProperties: { frozenRowCount: 1 } } },

@@ -1,4 +1,4 @@
-# Treino — app de academia
+# Ora et Labora — treinos, hábitos e leitura
 
 Web app para usar **durante** o treino: mostra o treino do dia, você anota repetições e carga de cada série,
 e ao salvar começa um timer de descanso com bipe nos últimos 3 segundos. Os dados ficam no celular e,

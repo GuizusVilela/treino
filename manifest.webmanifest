@@ -1,7 +1,7 @@
 {
-  "name": "Treino",
-  "short_name": "Treino",
-  "description": "Anote suas séries e descanse com timer durante o treino.",
+  "name": "Ora et Labora",
+  "short_name": "Ora et Labora",
+  "description": "Treinos, hábitos e leitura num só lugar.",
   "lang": "pt-BR",
   "start_url": "./",
   "scope": "./",

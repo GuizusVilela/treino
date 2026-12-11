@@ -1,6 +1,6 @@
 // Service worker: guarda os arquivos do app para abrir rápido e funcionar sem internet.
 // Ao mudar a lista de arquivos, troque a versão para forçar a atualização.
-const CACHE = 'treino-v12';
+const CACHE = 'treino-v13';
 const FILES = ['./', 'index.html', 'styles.css', 'app.js', 'habits.js', 'books.js', 'sheets.js', 'config.js', 'manifest.webmanifest',
   'icon-192.png', 'icon-512.png', 'apple-touch-icon.png'];
 
