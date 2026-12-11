@@ -12,6 +12,10 @@ const Sheets = (() => {
   const TAB_HISTORY = 'Histórico';
   const HEAD_WORKOUTS = ['Treino', 'Exercício', 'Séries', 'Repetições', 'Tipo', 'Cor', 'Dias', 'Minutos'];
   const HEAD_HISTORY = ['ID', 'Data', 'Treino', 'Exercício', 'Série', 'Repetições', 'Carga (kg)', 'Minutos', 'Observação', 'Distância (km)', 'Segundos'];
+  const TAB_HABITS = 'Hábitos';
+  const TAB_HABIT_LOG = 'Hábitos (registro)';
+  const HEAD_HABITS = ['ID', 'Hábito', 'Tipo', 'Meta', 'Passo', 'Unidade', 'Cor', 'Criado em'];
+  const HEAD_HABIT_LOG = ['Data', 'ID', 'Hábito', 'Valor'];
   const TYPE_LABEL = { musculacao: 'Musculação', presenca: 'Presença', amrap: 'Contra o tempo', corrida: 'Corrida' };
   const DAY_NAMES = ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb'];
 
@@ -292,7 +296,128 @@ const Sheets = (() => {
       }));
   }
 
+  /* ---------- Hábitos: duas abas que são criadas na primeira vez que forem usadas ---------- */
+  let habitTabsReady = false;
+  async function ensureHabitTabs(interactive) {
+    if (habitTabsReady) return;
+    const id = requireSheet();
+    const info = await api(`/${id}?fields=sheets.properties.title`, { interactive });
+    const titles = info.sheets.map((s) => s.properties.title);
+    const missing = [[TAB_HABITS, HEAD_HABITS], [TAB_HABIT_LOG, HEAD_HABIT_LOG]].filter(([t]) => !titles.includes(t));
+    if (missing.length) {
+      await api(`/${id}:batchUpdate`, {
+        method: 'POST',
+        body: { requests: missing.map(([title]) => ({ addSheet: { properties: { title, gridProperties: { frozenRowCount: 1 } } } })) },
+      });
+      await api(`/${id}/values:batchUpdate`, {
+        method: 'POST',
+        body: { valueInputOption: 'RAW', data: missing.map(([t, head]) => ({ range: `'${t}'!A1`, values: [head] })) },
+      });
+    }
+    habitTabsReady = true;
+  }
+
+  const HABIT_KIND = { check: 'Sim/não', count: 'Quantidade' };
+
+  // Reescreve as duas abas inteiras (são pequenas: um hábito por linha e um registro por dia)
+  async function saveHabits(habits, log, interactive) {
+    await ensureHabitTabs(interactive);
+    const id = requireSheet();
+    const names = Object.fromEntries(habits.map((h) => [h.id, h.name]));
+    const defRows = habits.map((h) => [h.id, safeText(h.name), HABIT_KIND[h.kind], h.target ?? '', h.step ?? '', h.unit ? safeText(h.unit) : '', h.color, h.created]);
+    const logRows = log.map((r) => [r.date, r.id, safeText(names[r.id] || ''), r.value]);
+    await api(`/${id}/values:batchClear`, {
+      method: 'POST', interactive,
+      body: { ranges: [`'${TAB_HABITS}'!A2:H`, `'${TAB_HABIT_LOG}'!A2:D`] },
+    });
+    await api(`/${id}/values:batchUpdate`, {
+      method: 'POST', interactive,
+      body: {
+        valueInputOption: 'USER_ENTERED', // a data vira data de verdade na planilha
+        data: [
+          { range: `'${TAB_HABITS}'!A1`, values: [HEAD_HABITS, ...defRows] },
+          { range: `'${TAB_HABIT_LOG}'!A1`, values: [HEAD_HABIT_LOG, ...logRows] },
+        ],
+      },
+    });
+  }
+
+  async function loadHabits(interactive) {
+    await ensureHabitTabs(interactive);
+    const id = requireSheet();
+    const opts = 'valueRenderOption=UNFORMATTED_VALUE&dateTimeRenderOption=SERIAL_NUMBER';
+    const res = await api(`/${id}/values:batchGet?ranges=${range(TAB_HABITS, 'A2:H')}&ranges=${range(TAB_HABIT_LOG, 'A2:D')}&${opts}`, { interactive });
+    const [defs, log] = res.valueRanges.map((v) => v.values || []);
+    const num = (v) => (v === '' || v === undefined || v === null ? null : Number(v));
+    return {
+      habits: defs.filter((r) => r[0] && r[1]).map(([hid, name, kind, target, step, unit, color, created]) => ({
+        id: String(hid), name: unquote(name),
+        kind: noAccent(kind).startsWith('quant') ? 'count' : 'check',
+        target: num(target), step: num(step), unit: unit ? unquote(unit) : '', color: String(color || ''),
+        created: created ? toISODate(created) : null,
+      })),
+      log: log.filter((r) => r[0] && r[1]).map(([date, hid, , value]) => ({ date: toISODate(date), id: String(hid), value: Number(value) || 0 })),
+    };
+  }
+
+  /*
+    ---------- Tabelas genéricas (usadas pela Leitura) ----------
+    tables = [{ title: 'Livros', head: ['ID', 'Título', ...], rows: [[...], ...] }]
+    Cria as abas que faltarem, apaga o conteúdo antigo e escreve tudo de novo.
+  */
+  const tabsReady = new Set();
+  async function ensureTabs(list, interactive) {
+    const todo = list.filter(([t]) => !tabsReady.has(t));
+    if (!todo.length) return;
+    const id = requireSheet();
+    const info = await api(`/${id}?fields=sheets.properties.title`, { interactive });
+    const titles = info.sheets.map((s) => s.properties.title);
+    const missing = todo.filter(([t]) => !titles.includes(t));
+    if (missing.length) {
+      await api(`/${id}:batchUpdate`, {
+        method: 'POST',
+        body: { requests: missing.map(([title]) => ({ addSheet: { properties: { title, gridProperties: { frozenRowCount: 1 } } } })) },
+      });
+      await api(`/${id}/values:batchUpdate`, {
+        method: 'POST',
+        body: { valueInputOption: 'RAW', data: missing.map(([t, head]) => ({ range: `'${t}'!A1`, values: [head] })) },
+      });
+    }
+    todo.forEach(([t]) => tabsReady.add(t));
+  }
+  const colLetter = (n) => String.fromCharCode(64 + n); // 1 → A, 13 → M (até 26 colunas)
+
+  async function saveTables(tables, interactive) {
+    await ensureTabs(tables.map((t) => [t.title, t.head]), interactive);
+    const id = requireSheet();
+    await api(`/${id}/values:batchClear`, {
+      method: 'POST', interactive,
+      body: { ranges: tables.map((t) => `'${t.title}'!A2:${colLetter(t.head.length)}`) },
+    });
+    await api(`/${id}/values:batchUpdate`, {
+      method: 'POST', interactive,
+      body: {
+        valueInputOption: 'USER_ENTERED',
+        data: tables.map((t) => ({
+          range: `'${t.title}'!A1`,
+          values: [t.head, ...t.rows.map((r) => r.map((c) => (c === null || c === undefined ? '' : typeof c === 'string' ? safeText(c) : c)))],
+        })),
+      },
+    });
+  }
+
+  // Devolve as linhas de cada aba (sem o cabeçalho); datas vêm como número e são convertidas por quem usa
+  async function loadTables(tables, interactive) {
+    await ensureTabs(tables.map((t) => [t.title, t.head]), interactive);
+    const id = requireSheet();
+    const q = tables.map((t) => `ranges=${range(t.title, `A2:${colLetter(t.head.length)}`)}`).join('&');
+    const res = await api(`/${id}/values:batchGet?${q}&valueRenderOption=UNFORMATTED_VALUE&dateTimeRenderOption=SERIAL_NUMBER`, { interactive });
+    return res.valueRanges.map((v) => (v.values || []).map((r) => r.map((c) => (typeof c === 'string' ? unquote(c) : c))));
+  }
+
   function disconnect() {
+    habitTabsReady = false;
+    tabsReady.clear();
     if (token && window.google?.accounts?.oauth2) google.accounts.oauth2.revoke(token.value, () => {});
     token = null; sheet = null;
     writeJSON('g_token', null); writeJSON('g_sheet', null);
@@ -303,6 +428,7 @@ const Sheets = (() => {
 
   return {
     init, status, createSpreadsheet, pickSpreadsheet, useSpreadsheet,
-    loadWorkouts, saveWorkouts, appendHistory, loadHistory, disconnect,
+    loadWorkouts, saveWorkouts, appendHistory, loadHistory, loadHabits, saveHabits,
+    saveTables, loadTables, toISODate, disconnect,
   };
 })();

@@ -427,6 +427,9 @@ async function syncNow(mode) {
     }
     // 3) traz registros feitos em outro aparelho
     mergeHistory(await Sheets.loadHistory(interactive));
+    // 4) hábitos (habits.js) e leitura (books.js)
+    await syncHabits(interactive);
+    await syncBooks(interactive);
     if (mode === 'manual') toast(sent ? `Sincronizado (${sent} registros enviados)` : 'Tudo sincronizado');
     else if (sent) toast(`${sent} registros enviados para a planilha`);
   } catch (err) {
@@ -435,7 +438,7 @@ async function syncNow(mode) {
   } finally {
     syncing = false;
     // Atualiza a tela, exceto em formulários (para não apagar o que você está digitando)
-    if (!['editar', 'novo', 'registrar'].includes(route().name) && $('#sheet').hidden) render();
+    if (!['editar', 'novo', 'registrar', 'habito', 'livro', 'livro-novo', 'livro-editar', 'meta-leitura'].includes(route().name) && $('#sheet').hidden) render();
   }
 }
 
@@ -752,7 +755,28 @@ $('#sheet').addEventListener('click', (e) => { if (e.target.id === 'sheet') clos
 /* =====================================================================
    6. TELAS
    ===================================================================== */
-const TAB_OF = { home: 'treino', treino: 'treino', registrar: 'treino', treinos: 'treinos', editar: 'treinos', novo: 'treinos', historico: 'historico' };
+// Qual item do menu fica aceso em cada tela (Editar treinos agora fica nas configurações, sem item próprio)
+const TAB_OF = {
+  home: 'treino', treino: 'treino', registrar: 'treino', historico: 'historico', habitos: 'habitos', habito: 'habitos',
+  leitura: 'leitura', livro: 'leitura', 'livro-novo': 'leitura', 'livro-editar': 'leitura', 'meta-leitura': 'leitura',
+};
+
+/*
+  Grupos que podem ser ocultados nas configurações: treinos (Treino + Histórico), hábitos e leitura.
+  Cada tela pertence a um grupo; se ele estiver oculto, o app vai para o primeiro grupo visível.
+*/
+const GROUPS = { treino: { label: 'Treinos e histórico', home: '#/' }, habitos: { label: 'Hábitos', home: '#/habitos' }, leitura: { label: 'Leitura', home: '#/leitura' } };
+const tabVisible = (g) => store.get('tabs', {})[g] !== false;
+function groupOf(name) {
+  if (name === 'config') return null;
+  if (name === 'habitos' || name === 'habito') return 'habitos';
+  if (TAB_OF[name] === 'leitura') return 'leitura';
+  return 'treino';
+}
+const firstVisibleHome = () => GROUPS[Object.keys(GROUPS).find(tabVisible) || 'treino'].home;
+function applyTabs() {
+  document.querySelectorAll('.tabbar a').forEach((a) => { a.hidden = !tabVisible(a.dataset.group); });
+}
 
 // Ponto do dia: muda à meia-noite e percorre os 999 pontos em sequência
 function caminhoPoint(d = new Date()) {
@@ -767,7 +791,8 @@ function setHeader(title, showBack, opts = {}) {
   $('#kicker').hidden = !opts.kicker;
   $('#btnBack').hidden = !showBack;
   $('#btnSettings').hidden = r === 'config';
-  $('#btnAdd').hidden = r !== 'treinos';
+  $('#btnAdd').hidden = !['treinos', 'habitos', 'leitura'].includes(r);
+  applyTabs();
   const dp = $('#dailyPoint');
   if (opts.daily) {
     const n = caminhoPoint();
@@ -1041,7 +1066,7 @@ function savePresence(i) {
 
 /* ---------- Aba Editar treinos ---------- */
 function renderWorkoutList() {
-  setHeader('Editar treinos', false);
+  setHeader('Editar treinos', true);
   view.innerHTML = state.workouts.map((w, i) => `
     <button class="list-row" data-action="edit" data-i="${i}" style="--wc:${esc(w.color)}">
       <span class="tile-icon">${icon(w.type)}</span>
@@ -1575,18 +1600,30 @@ function renderSettings() {
       <button class="btn btn-ghost" data-action="g-disconnect">Desconectar</button>`;
   }
   view.innerHTML = `
-    <section class="panel"><h2>Google Planilhas</h2>${google}</section>
-    <section class="panel"><h2>Descanso</h2>
-      <label class="muted">Segundos entre séries
+    <section class="panel"><h2>Abas no menu</h2>
+      <p class="muted">Mostre só o que você usa. Ocultar uma aba não apaga nada.</p>
+      ${Object.entries(GROUPS).map(([k, g]) => `<label class="check-row"><input type="checkbox" data-group-toggle="${k}" ${tabVisible(k) ? 'checked' : ''}><span>${g.label}</span></label>`).join('')}
+    </section>
+    ${tabVisible('treino') ? `<section class="panel"><h2>Treinos</h2>
+      <button class="btn btn-primary" data-action="go-treinos">Editar treinos</button>
+      <label class="muted" style="display:block;margin-top:14px">Descanso entre séries (segundos)
         <input id="restInput" class="text-input short" type="number" inputmode="numeric" min="10" max="600" value="${restSeconds()}" style="display:block;margin-top:6px">
-      </label></section>
+      </label></section>` : ''}
+    <section class="panel"><h2>Google Planilhas</h2>${google}</section>
     <section class="panel"><h2>Backup</h2>
       <p class="muted">Salve uma cópia dos seus dados num arquivo, ou restaure de um.</p>
       <button class="btn" data-action="export">Exportar backup</button>
       <button class="btn" data-action="import">Importar backup</button>
       <input id="importFile" type="file" accept="application/json,.json" hidden></section>`;
 
-  $('#restInput').addEventListener('change', (e) => {
+  // Liga/desliga abas; pelo menos uma precisa ficar visível
+  view.querySelectorAll('[data-group-toggle]').forEach((cb) => cb.addEventListener('change', () => {
+    const tabs = { ...store.get('tabs', {}), [cb.dataset.groupToggle]: cb.checked };
+    if (!Object.keys(GROUPS).some((k) => tabs[k] !== false)) { cb.checked = true; toast('Deixe pelo menos uma aba visível'); return; }
+    store.set('tabs', tabs);
+    renderSettings();
+  }));
+  $('#restInput')?.addEventListener('change', (e) => {
     const v = Math.min(600, Math.max(10, parseInt(e.target.value, 10) || 60));
     store.set('restSeconds', v);
     e.target.value = v;
@@ -1596,7 +1633,10 @@ function renderSettings() {
 }
 
 function exportBackup() {
-  const data = { app: 'treino', version: 2, exportedAt: new Date().toISOString(), workouts: state.workouts, history: state.history };
+  const data = {
+    app: 'treino', version: 4, exportedAt: new Date().toISOString(), workouts: state.workouts, history: state.history,
+    habits: H.habits, habitLog: H.log, books: B.books, readLog: B.log, bookNotes: B.notes, readingGoal: B.goal,
+  };
   const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
@@ -1615,6 +1655,20 @@ async function importBackup(e) {
     state.workouts = data.workouts.map(normalizeWorkout);
     state.history = data.history;
     save('history');
+    if (Array.isArray(data.habits)) { // backups antigos não têm hábitos
+      H.habits = data.habits.map(normalizeHabit);
+      H.log = data.habitLog || {};
+      H.dirty = true;
+      saveHabitsLocal();
+    }
+    if (Array.isArray(data.books)) {
+      B.books = data.books.map(normalizeBook);
+      B.log = data.readLog || [];
+      B.notes = data.bookNotes || [];
+      if (data.readingGoal) B.goal = { ...B.goal, ...data.readingGoal };
+      B.dirty = true;
+      saveBooksLocal();
+    }
     markWorkoutsChanged();
     toast('Backup restaurado');
     render();
@@ -1726,6 +1780,7 @@ view.addEventListener('click', (e) => {
     case 'g-disconnect':
       if (confirm('Desconectar a planilha? Seus dados continuam no celular e na planilha.')) { Sheets.disconnect(); render(); }
       break;
+    case 'go-treinos': go('#/treinos'); break;
     case 'export': exportBackup(); break;
     case 'import': $('#importFile').click(); break;
     default: break;
@@ -1744,12 +1799,18 @@ function go(hash) { if (location.hash === hash || (hash === '#/' && !location.ha
 function goBack() {
   const r = route().name;
   if (r === 'editar' || r === 'novo') go('#/treinos');
+  else if (r === 'treinos') go('#/config');
+  else if (r === 'habito') go('#/habitos');
+  else if (r === 'livro' || r === 'livro-novo' || r === 'meta-leitura') go('#/leitura');
+  else if (r === 'livro-editar') go(`#/livro/${route().arg}`);
   else if (navCount > 0) history.back();
   else go('#/');
 }
 
 function render() {
   const r = route();
+  const g = groupOf(r.name);
+  if (g && !tabVisible(g)) { go(firstVisibleHome()); return; } // tela de uma aba oculta
   keepAwake(r.name === 'treino');
   view.style.removeProperty('--wc');
   if (r.name === 'treino') renderSession();
@@ -1759,13 +1820,20 @@ function render() {
   else if (r.name === 'novo') renderEditForm(null);
   else if (r.name === 'historico') renderHistory();
   else if (r.name === 'config') renderSettings();
+  else if (r.name === 'habitos') renderHabits();
+  else if (r.name === 'habito') renderHabitForm(r.arg ? decodeURIComponent(r.arg) : null);
+  else if (r.name === 'leitura') renderReading();
+  else if (r.name === 'livro') renderBook(decodeURIComponent(r.arg || ''));
+  else if (r.name === 'livro-novo') renderBookForm(null);
+  else if (r.name === 'livro-editar') renderBookForm(decodeURIComponent(r.arg || ''));
+  else if (r.name === 'meta-leitura') renderReadingGoal();
   else renderHome();
 }
 
 window.addEventListener('hashchange', () => { navCount++; render(); window.scrollTo(0, 0); });
 $('#btnBack').addEventListener('click', goBack);
 $('#btnSettings').addEventListener('click', () => go('#/config'));
-$('#btnAdd').addEventListener('click', () => go('#/novo'));
+$('#btnAdd').addEventListener('click', () => go({ habitos: '#/habito', leitura: '#/livro-novo' }[route().name] || '#/novo'));
 let resizeTimer;
 window.addEventListener('resize', () => {
   clearTimeout(resizeTimer);
@@ -1775,7 +1843,8 @@ window.addEventListener('resize', () => {
 /* =====================================================================
    10. INÍCIO
    ===================================================================== */
-render();
+// Espera todos os scripts carregarem (o habits.js vem depois deste arquivo) antes de desenhar a tela
+document.addEventListener('DOMContentLoaded', render);
 
 // Sincroniza sozinho ao abrir (sem abrir janela de login) e quando a internet volta
 Sheets.init().then(() => { if (Sheets.status().connected) syncNow(false); }).catch(() => {});
